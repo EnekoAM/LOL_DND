@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import type { CombatBonus, CombatParticipant, SourcedEffectInput } from '../../data/combat';
 import { bonusValue, firePassives, formatBonus, equippedItems, newBonusId, type PassiveResult } from './combatBonuses';
 import { useNamedEffectDescriptions } from '../../data/namedEffectDescriptions';
-import { armAfterAbility, chargeStatus, itemRulePlan, rangeInfo, vigorChainTargets, activeNamedEffects, combatExtraLines, fireEffectRules, hasVigorItem, participantContext, participantSpeed, targetMarks, vampHeal, vigorEffects, type EffectCallbacks } from './effectRules';
+import { alternateStatus, ALT_PREFIX, armAfterAbility, bearerEffects, chargeStatus, outOfCombatStatus, itemRulePlan, rangeInfo, vigorChainTargets, activeNamedEffects, combatExtraLines, fireEffectRules, hasVigorItem, participantContext, participantSpeed, targetMarks, vampHeal, vigorEffects, type EffectCallbacks } from './effectRules';
 import { VIGOR_MAX, VIGOR_PER_MOVE_DEFAULT } from '../../data/combat';
 import { cx } from '../../lib/cx';
 import { participantChampion, participantNpc } from '../../data/combatSheet';
@@ -16,7 +16,7 @@ import { PLAYERS, type PlayerListPatch } from '../../data/players';
 import { itemActiveEffectKey, itemCooldownKey, itemStackKey, readActiveEffect, readCooldown, readStack } from '../../data/stacks';
 import { championDamageContext } from '../calculos/championDamage';
 import ItemTile, { itemHasActive } from '../calculos/ItemTile';
-import { playerBonusLine, playerMaxHp, playerTotalLine } from '../calculos/playerTotals';
+import { adaptiveForceText, adaptiveTypeOfRole, playerBonusLine, playerMaxHp, playerTotalLine, resolveAdaptiveForce, type AdaptiveForce } from '../calculos/playerTotals';
 import { STAT_COLUMNS, formatDefenseStat, formatStat, type StatValue } from '../calculos/statLine';
 import HpPanel from '../players/HpPanel';
 import ManaPanel from '../players/ManaPanel';
@@ -28,6 +28,7 @@ import { championPool } from './CombatAbilityUseSection';
 import { resolvedSpendKind } from './combatAbilityUse';
 import { kindTag } from './combatHelpers';
 import { adjustMarker, bumpCounter, heldTargetMarks, isPerTargetMarker, markOptions } from './targetMarks';
+import { isChampionCombatMarker } from './championCombat';
 import { itemActiveDamage, itemHasActiveText, itemIsUsable, itemUseHeadline, itemUseTiming, rollItemDamage, type ItemDamageRoll } from './combatItemUse';
 import { canSeeHp, damageTargets, participantHp, targetHpLine, type TargetDamageFn } from './combatHp';
 import { applyScaledMr } from '../../data/combatTraits';
@@ -101,9 +102,9 @@ type Pen = { label: string; title: string; value: StatValue | undefined; pct?: b
 
 const penetrationOf = (stats: Partial<Record<'lethality' | 'magicPen' | 'armorPenPct' | 'magicPenPct', StatValue>>): Pen[] => [
   { label: 'PEN. ARM', title: 'Letalidad (penetración de armadura plana)', value: stats.lethality },
-  { label: '% ARM', title: 'Penetración de armadura % (no acumulable: cuenta la más alta)', value: stats.armorPenPct, pct: true },
+  { label: '% ARM', title: 'Penetración de armadura % (varias fuentes se multiplican: 1 − (1 − a)(1 − b)…)', value: stats.armorPenPct, pct: true },
   { label: 'PEN. MÁG', title: 'Penetración mágica plana', value: stats.magicPen },
-  { label: '% MÁG', title: 'Penetración mágica % (no acumulable: cuenta la más alta)', value: stats.magicPenPct, pct: true },
+  { label: '% MÁG', title: 'Penetración mágica % (varias fuentes se multiplican: 1 − (1 − a)(1 − b)…)', value: stats.magicPenPct, pct: true },
 ];
 
 /** Curación y escudos recibidos %: potencia robo de vida, omnisucción y regeneración de vida (se muestran ya potenciados). */
@@ -128,6 +129,13 @@ const utilityOf = (stats: Partial<Record<'healShieldPct' | 'healShieldReceivedPc
   { label: 'REG. VIDA', title: 'Regeneración de vida' + recNote(stats.healShieldReceivedPct), value: recBoost(stats.healthRegen, stats.healShieldReceivedPct) },
   { label: 'REG. MANÁ', title: 'Regeneración de maná', value: stats.manaRegen },
 ];
+
+/** Tarjeta de Fuerza adaptativa (si tiene): en qu\u00e9 se ha convertido y por qu\u00e9. */
+const adaptiveCards = (adaptive: AdaptiveForce | null, roleId: string | undefined): Pen[] => adaptive ? [{
+  label: 'F. ADAPT.',
+  title: `Fuerza adaptativa ${adaptiveForceText(adaptive)} (LoL, antes de pasar a dados) \u00b7 AD adicional ${formatStat(adaptive.bonusAdLol)} vs AP ${formatStat(adaptive.apLol)}${adaptive.tie ? ` \u2192 empate: tipo adaptativo ${adaptiveTypeOfRole(roleId) === 'magic' ? 'm\u00e1gico' : 'f\u00edsico'} (rol)` : ''} \u00b7 1 punto = 0,6 AD o 1 AP`,
+  value: adaptiveForceText(adaptive),
+}] : [];
 
 const PenetrationCards = ({ stats, className = 'combat-sheet__pen' }: { stats: Pen[]; className?: string }) => (
   <div className={`sheet-defense combat-sheet__defense ${className}`}>
@@ -294,6 +302,10 @@ export default function CombatSheetView({
   // Cargas de combate (Flujo de maná): solo de los efectos de sus ítems equipados.
   const chargeBase = participantContext(participant, level, extra);
   const chargeChips = chargeBase ? chargeStatus(activeNamedEffects(chargeBase.items, effectData), bonuses) : [];
+  // \u00abFuera de combate con campeones enemigos\u00bb (Haunt): activo / inactivo.
+  const oocChips = chargeBase ? outOfCombatStatus(bearerEffects(chargeBase, effectData), chargeBase.ctx) : [];
+  // \u00abAlterna\u00bb (Yuxtaposici\u00f3n): qu\u00e9 golpe toca.
+  const altChips = chargeBase ? alternateStatus(bearerEffects(chargeBase, effectData), bonuses) : [];
   const saveBonuses = (next: CombatBonus[]) => {
     if (!onBonusesSave || bonusBusy) return;
     setBonusBusy(true);
@@ -648,7 +660,7 @@ export default function CombatSheetView({
       { label: 'MR', value: total.mr },
     ];
     penetration = penetrationOf(total);
-    utility = utilityOf(total);
+    utility = [...utilityOf(total), ...adaptiveCards(resolveAdaptiveForce(player.sheet, player.equipamiento, extra), player.sheet?.roleId)];
     equipment = player.equipamiento ?? [];
     const suggestedMax = typeof total.hp === 'number' && Number.isFinite(total.hp) ? total.hp : 0;
     const suggestedMana = typeof total.mana === 'number' && Number.isFinite(total.mana) ? total.mana : 0;
@@ -681,7 +693,7 @@ export default function CombatSheetView({
   } else if (champion) {
     meta = champion.role || 'Campeón';
     if (canSee) {
-      const { stats, level: champLevel } = championDamageContext(champion, extra);
+      const { stats, level: champLevel, roleId: champRoleId } = championDamageContext(champion, extra);
       meta = `NVL ${champLevel} · ${champion.role || 'Campeón'}`;
       defense = [
         { label: 'CA', value: stats.ac },
@@ -689,7 +701,7 @@ export default function CombatSheetView({
         { label: 'MR', value: stats.mr },
       ];
       penetration = penetrationOf(stats);
-      utility = utilityOf(stats);
+      utility = [...utilityOf(stats), ...adaptiveCards(resolveAdaptiveForce(champRoleId ? { roleId: champRoleId } : undefined, champion.equipamiento ?? [], extra), champRoleId)];
       equipment = champion.equipamiento ?? [];
       const hp = championPool(champion, participant, 'hp');
       const spend = resolvedSpendKind(undefined, champion.resource ? { resource: champion.resource } : undefined);
@@ -799,12 +811,22 @@ export default function CombatSheetView({
           {defense && <DefenseCards stats={defense} />}
           {penetration && <PenetrationCards stats={penetration} />}
           {utility && <PenetrationCards stats={utility} className="combat-sheet__pen combat-sheet__utility" />}
-          {(bonuses.length > 0 || marks.length > 0 || heldMarks.length > 0 || markChoices.length > 0 || chargeChips.length > 0 || canEditBonuses) && (
+          {(bonuses.length > 0 || marks.length > 0 || heldMarks.length > 0 || markChoices.length > 0 || chargeChips.length > 0 || oocChips.length > 0 || altChips.length > 0 || canEditBonuses) && (
             <div className="combat-bonuses">
               <div className="combat-bonuses__chips">
                 {chargeChips.map(chip => (
                   <span key={chip.id} className="combat-bonus combat-bonus--charges" title="Cargas de combate: se gastan al dañar con habilidades; cada una da 1 carga permanente">
                     <span>💧 {chip.text}</span>
+                  </span>
+                ))}
+                {altChips.map(chip => (
+                  <span key={`alt:${chip.id}`} className="combat-bonus combat-bonus--mark" title={chip.title}>
+                    <span>{'\u262F'} {chip.text}</span>
+                  </span>
+                ))}
+                {oocChips.map(chip => (
+                  <span key={`ooc:${chip.id}`} className={`combat-bonus combat-bonus--mark${chip.active ? '' : ' combat-bonus--off'}`} title={chip.title}>
+                    <span>{chip.active ? '\u2714' : '\u2694'} {chip.text}</span>
                   </span>
                 ))}
                 {marks.map(mark => (
@@ -835,7 +857,7 @@ export default function CombatSheetView({
                     <button type="button" className="combat-bonus__btn" disabled={markBusy || !markPick} aria-label="Poner marca" onClick={addMark}>✓</button>
                   </span>
                 )}
-                {bonuses.filter(bonus => (bonus.stat !== 'charges' || bonus.source?.startsWith('charges:ability:')) && !isPerTargetMarker(bonus)).map(bonus => (
+                {bonuses.filter(bonus => (bonus.stat !== 'charges' || bonus.source?.startsWith('charges:ability:')) && !isPerTargetMarker(bonus) && !isChampionCombatMarker(bonus) && !(bonus.source ?? '').startsWith(ALT_PREFIX)).map(bonus => (
                   <span key={bonus.id} className="combat-bonus" title={bonus.source?.startsWith('item:') ? `Pasiva de ${bonus.source.slice(5)}` : /^(charges|stacks|buff|buffstat):ability:/.test(bonus.source ?? '') ? `Habilidad ${bonus.label ?? ''}`.trim() : 'Bonus manual'}>
                     {bonus.label && <span className="combat-bonus__src">{bonus.label}</span>}
                     <span>{formatBonus(bonus)}</span>

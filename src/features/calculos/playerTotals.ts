@@ -147,6 +147,69 @@ function lolPartsFor(stat: LolDiceStat, sheet: PlayerSheet | undefined, equipmen
   return parts;
 }
 
+/** Clave de ítem de la Fuerza adaptativa (puntos del LoL, sin convertir) y stat de regla equivalente. */
+export const ADAPTIVE_FORCE_ITEM_KEY = 'Adaptive force';
+export const ADAPTIVE_FORCE_STAT = 'adaptiveForce';
+/** 1 punto de Fuerza adaptativa = 0,6 AD adicional o 1 AP (LoL). */
+export const ADAPTIVE_AD_PER_POINT = 0.6;
+
+/** Tipo adaptativo (empate de AD adicional y AP): por la tabla de rol; magos, supports y roles «-ap» = m\u00e1gico; el resto f\u00edsico. */
+export function adaptiveTypeOfRole(roleId: string | undefined): 'physical' | 'magic' {
+  const id = (roleId ?? '').toLowerCase();
+  return /mag|support|apoyo|encantador|(^|-)ap$/.test(id) ? 'magic' : 'physical';
+}
+
+export type AdaptiveForce = {
+  /** Puntos de Fuerza adaptativa (LoL). */
+  af: number;
+  /** En qu\u00e9 se convierte. */
+  to: 'ad' | 'ap';
+  /** AD / AP del LoL que da (0,6 o 1 por punto), antes de la conversi\u00f3n a dados. */
+  lol: number;
+  bonusAdLol: number;
+  apLol: number;
+  /** Empate: decide el tipo adaptativo del rol. */
+  tie: boolean;
+};
+
+const roundLol = (value: number) => Math.round(value * 1000) / 1000;
+
+/** Puntos de Fuerza adaptativa: \u00edtems (clave Adaptive force) + l\u00edneas extra (reglas \u00abSiempre\u00bb). */
+function adaptiveForcePoints(equipment: string[], extraLines: StatLine[]): number {
+  let af = 0;
+  for (const name of equipment) {
+    const raw = findItem(name)?.stats?.[ADAPTIVE_FORCE_ITEM_KEY];
+    const value = typeof raw === 'number' ? raw : Number(raw);
+    if (Number.isFinite(value)) af += value;
+  }
+  for (const line of extraLines) {
+    const value = lolStatBonusOf(line)?.af;
+    if (typeof value === 'number' && Number.isFinite(value)) af += value;
+  }
+  return af;
+}
+
+/**
+ * Fuerza adaptativa del personaje: compara AD adicional y AP (del LoL, antes de pasar a dados; sin la base de rol) y la
+ * convierte en el mayor (empate = tipo adaptativo del rol). null si no tiene. No cuenta la propia Fuerza adaptativa.
+ */
+export function resolveAdaptiveForce(sheet: PlayerSheet | undefined, equipment: string[], extraLines: StatLine[] = []): AdaptiveForce | null {
+  const af = adaptiveForcePoints(equipment, extraLines);
+  if (!(af > 0)) return null;
+  const sum = (parts: { lol: number }[]) => parts.reduce((total, part) => total + part.lol, 0);
+  const bonusAdLol = roundLol(sum(lolPartsFor('ad', sheet, equipment, extraLines, undefined)));
+  const apLol = roundLol(sum(lolPartsFor('ap', sheet, equipment, extraLines, undefined)));
+  const tie = bonusAdLol === apLol;
+  const to: 'ad' | 'ap' = tie ? (adaptiveTypeOfRole(sheet?.roleId) === 'magic' ? 'ap' : 'ad') : apLol > bonusAdLol ? 'ap' : 'ad';
+  return { af: roundLol(af), to, lol: roundLol(to === 'ad' ? af * ADAPTIVE_AD_PER_POINT : af), bonusAdLol, apLol, tie };
+}
+
+/** Texto corto: «Fuerza adaptativa 20 \u2192 +12 AD (LoL)». */
+export function adaptiveForceText(adaptive: AdaptiveForce): string {
+  const num = (value: number) => String(Math.round(value * 100) / 100).replace('.', ',');
+  return `${num(adaptive.af)} \u2192 +${num(adaptive.lol)} ${adaptive.to.toUpperCase()}`;
+}
+
 /** Misma suma que la fila Total de Cálculos (base de rol + equipo + extra). AD/AP: suma LoL y convierte una vez. */
 export function playerTotalLine(
   sheet: PlayerSheet | undefined,
@@ -157,14 +220,31 @@ export function playerTotalLine(
 ): StatLine {
   const base = sheet ? sheetBase(sheet, level) : undefined;
   const total = sumStatLines([...(base ? [base] : []), playerBonusLine(sheet, equipment, extra)]);
-  total.ad = combineLolStat('ad', lolPartsFor('ad', sheet, equipment, extra, base));
-  total.ap = combineLolStat('ap', lolPartsFor('ap', sheet, equipment, extra, base));
+  const adParts = lolPartsFor('ad', sheet, equipment, extra, base);
+  const apParts = lolPartsFor('ap', sheet, equipment, extra, base);
+  // Fuerza adaptativa: 0,6 AD o 1 AP del LoL por punto, sumado antes de la \u00fanica conversi\u00f3n a dados.
+  const adaptive = resolveAdaptiveForce(sheet, equipment, extra);
+  if (adaptive) (adaptive.to === 'ad' ? adParts : apParts).push({ lol: adaptive.lol });
+  total.ad = combineLolStat('ad', adParts);
+  total.ap = combineLolStat('ap', apParts);
   // Letalidad y pen. mágica planas: al entero más cercano (sobre el total, no por ítem).
   for (const key of ROUNDED_TOTAL_KEYS) {
     const value = total[key];
     if (typeof value === 'number' && Number.isFinite(value)) total[key] = Math.round(value);
   }
   return total;
+}
+
+/**
+ * AD / AP total en n\u00fameros del LoL (rol \u00d7 nivel + \u00edtems + extra + bonus del LoL + Fuerza adaptativa), antes de la conversi\u00f3n a dados.
+ * Lo que no se puede pasar al LoL (dados sueltos que no salen de la tabla) no cuenta.
+ */
+export function playerLolStatTotal(stat: LolDiceStat, sheet: PlayerSheet | undefined, equipment: string[], level?: number, extra: StatLine[] = []): number {
+  const base = sheet ? sheetBase(sheet, level) : undefined;
+  const parts = lolPartsFor(stat, sheet, equipment, extra, base);
+  const adaptive = resolveAdaptiveForce(sheet, equipment, extra);
+  if (adaptive && adaptive.to === stat) parts.push({ lol: adaptive.lol });
+  return Math.round(parts.reduce((sum, part) => sum + part.lol, 0) * 1000) / 1000;
 }
 
 /** Bonus = equipo + extras; nunca incluye dados ni planos de la base de rol/nivel. */
@@ -176,6 +256,16 @@ export function playerBonusLine(sheet: PlayerSheet | undefined, equipment: strin
   }
   const extra = sheetExtra(sheet);
   if (extra) parts.push(extra);
+  // Fuerza adaptativa: cuenta como AD adicional / AP (en dados, como los \u00edtems).
+  const adaptive = resolveAdaptiveForce(sheet, equipment, extraLines);
+  if (adaptive) {
+    const converted = lolToDice(adaptive.to, adaptive.lol);
+    if (converted && !isZeroStat(converted.text)) {
+      const line = emptyStatLine();
+      line[adaptive.to] = converted.text;
+      parts.push(line);
+    }
+  }
   return sumStatLines(parts);
 }
 

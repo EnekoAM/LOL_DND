@@ -1,7 +1,7 @@
 import type { CombatBonus, CombatParticipant, SourcedEffectInput } from '../../data/combat';
 import { participantChampion, participantNpc } from '../../data/combatSheet';
-import { formulaText, isMeleeRange, rangeConditionShort, rangeTypeLabel, ruleAppliesTo, ruleLolAdAp, ruleMatchesRange, scalingLabel, stacksPerTriggerOf, withLevelCooldown, combatTurns, durationText, lolValue, type EffectBonusConfig, type EffectRule, type ScalingStat } from '../../data/effectBonus';
-import { lolToDice } from '../../data/lolDiceTable';
+import { MANA_REGEN_POINTS_PER_100, formulaText, isMeleeRange, rangeConditionShort, rangeTypeLabel, ruleAppliesTo, ruleLolAdAp, ruleMatchesRange, scalingLabel, stacksPerTriggerOf, withLevelCooldown, combatTurns, durationText, lolValue, type EffectBonusConfig, type EffectRule, type ScalingStat } from '../../data/effectBonus';
+import { invertLolDice, lolToDice } from '../../data/lolDiceTable';
 import { withLolStatBonus } from '../../data/lolStatBonus';
 import { damageChipKind, fmt, signed, statShort, type ResultChip } from './combatResult';
 import { effectiveResistLine } from './combatMitigation';
@@ -12,15 +12,17 @@ import { PLAYERS } from '../../data/players';
 import { effectStackKey, isPermanentStackRule } from '../../data/permanentStacks';
 import { readStack, readStackValue } from '../../data/stacks';
 import { championDamageContext } from '../calculos/championDamage';
-import { playerBonusLine, playerTotalLine } from '../calculos/playerTotals';
-import { emptyStatLine, formatStat, type StatKey, type StatLine } from '../calculos/statLine';
+import { ADAPTIVE_FORCE_STAT, playerBonusLine, playerLolStatTotal, playerTotalLine } from '../calculos/playerTotals';
+import { combinePenPct, emptyStatLine, formatStat, isNonStackingKey, type StatKey, type StatLine } from '../calculos/statLine';
 import { rollDamageStat } from '../players/abilityDamage';
 import { bonusLines, chargesText, equippedItems, isStatKey, newBonusId, statTitle } from './combatBonuses';
 import { participantHp, participantHpPools, type TargetDamageFn } from './combatHp';
-import { askCombatYesNo } from './combatPrompt';
+import { askCombatPick, askCombatYesNo } from './combatPrompt';
 import { applyScaledMr, isEnemyOf, ownedCombatTraits, type AbilityLike } from '../../data/combatTraits';
 import { abilityNamedEffects, participantAbilities } from './abilityRules';
 import { fullStackBonuses, rollAmpRound } from '../../data/rollAmps';
+import { outOfCombatOk, turnsOutOfChampionCombat } from './championCombat';
+import { burnSource, burnText, isBurn } from './burns';
 
 /**
  * Motor del configurador de bonus de los efectos con nombre (pasivas/activas de ítems) en combate.
@@ -55,7 +57,7 @@ type Stats = Record<string, unknown> & { bonus?: Record<string, unknown> };
  * missingHp: vida faltante del portador (máx. − actual) en combate; fuera de combate no hay.
  * melee: cuerpo a cuerpo (rango de ataque total ≤ 1, el 0 cuenta); si no, a distancia (condición «Solo si» de las reglas).
  */
-export type EffectContext = { stats: Stats; level: number; missingHp?: number; melee?: boolean; /** Dano infligido por el disparo (solo reglas "Al infligir dano ..."; ya con armadura/RM y escudos del objetivo aplicados). */ dealt?: number; /** Enemigos distintos golpeados en esta activación (escalado «Enemigos golpeados»). */ enemiesHit?: number; /** Cargas permanentes del efecto que se est\u00e1 aplicando (escalado \u00abCargas permanentes de este efecto\u00bb). */ effectStacks?: number; /** Man\u00e1 actual del portador (escalado \u00abMan\u00e1 actual\u00bb). */ currentMana?: number; /** Campeones enemigos vivos en el combate (solo sugerencia de la pregunta \u00abcerca\u00bb). */ enemyChampions?: number; /** Respuesta a \u00ab\u00bfHay m\u00e1s de un campe\u00f3n enemigo cerca?\u00bb (S\u00ed = suma el +%). */ multiEnemyNearby?: boolean };
+export type EffectContext = { stats: Stats; level: number; missingHp?: number; /** Vida actual del portador en % de su m\u00e1xima (combate); sin dato = 100. */ hpPct?: number; melee?: boolean; /** Turnos propios desde su \u00faltimo combate con campeones enemigos (Infinity = ninguno); condici\u00f3n outOfCombatTurns. */ outOfCombatTurns?: number; /** Dano infligido por el disparo (solo reglas "Al infligir dano ..."; ya con armadura/RM y escudos del objetivo aplicados). */ dealt?: number; /** Enemigos distintos golpeados en esta activación (escalado «Enemigos golpeados»). */ enemiesHit?: number; /** Cargas permanentes del efecto que se est\u00e1 aplicando (escalado \u00abCargas permanentes de este efecto\u00bb). */ effectStacks?: number; /** Man\u00e1 actual del portador (escalado \u00abMan\u00e1 actual\u00bb). */ currentMana?: number; /** Campeones enemigos vivos en el combate (solo sugerencia de la pregunta \u00abcerca\u00bb). */ enemyChampions?: number; /** Respuesta a \u00ab\u00bfHay m\u00e1s de un campe\u00f3n enemigo cerca?\u00bb (S\u00ed = suma el +%). */ multiEnemyNearby?: boolean };
 type TargetInfo = { current: number; max: number; armor: number; mr: number; spe?: number; level?: number };
 
 /** Media de una stat (los dados cuentan su media); con roll, tira los dados. */
@@ -84,6 +86,25 @@ function scalingValue(stat: ScalingStat, ctx: EffectContext, target: TargetInfo 
     case 'enemiesHit': return Math.max(0, ctx.enemiesHit ?? 0);
     case 'effectStacks': return Math.max(0, ctx.effectStacks ?? 0);
     case 'currentMana': return Math.max(0, ctx.currentMana ?? total('mana'));
+    // Regen. de man\u00e1 adicional (\u00edtems / bonus; las tablas de rol tienen base 0) en tramos de 100% (3 puntos), con decimales.
+    case 'bonusManaRegen100': return Math.max(0, bonus('manaRegen')) / MANA_REGEN_POINTS_PER_100;
+    // Man\u00e1 extra en puntos del LoL (el man\u00e1 de la app es el del LoL / 3: 100 de la app = 300 del LoL), con decimales.
+    case 'bonusManaLol': return Math.max(0, bonus('mana')) * 3;
+    // Velocidad de movimiento total del LoL con la SPE TOTAL (rol + nivel + \u00edtems + bonus): SPE 6 (casi todos a nivel 1) = 335;
+    // cada punto de SPE por encima / debajo = \u00b125 (asesino a nivel 1, SPE 8 = 385; Botas +1 = +25). Nunca menos de 0.
+    // Velocidad de ataque en % del LoL (50 = 50%): extra = \u00edtems + bonus del combate (buffs con turnos, cargas);
+    // total = el ATK spe % de la ficha (rol / nivel + \u00edtems + bonus). Los ataques por turno (Attacks) van aparte.
+    case 'bonusAtkSpePct': return Math.max(0, bonus('atkSpePct'));
+    // AD total en n\u00fameros del LoL (antes de pasar a dados; sin las reglas \u00abSiempre\u00bb: Retribuci\u00f3n no se cuenta a s\u00ed misma).
+    // Sin ficha (NPC): sus dados de AD pasados al LoL con la tabla.
+    case 'adLol': {
+      const lol = ctx.stats.lolTotalAd;
+      if (typeof lol === 'number' && Number.isFinite(lol)) return Math.max(0, lol);
+      const raw = ctx.stats.ad;
+      return typeof raw === 'string' ? Math.max(0, invertLolDice('ad', raw) ?? 0) : 0;
+    }
+    case 'atkSpePct': return Math.max(0, total('atkSpePct'));
+    case 'moveSpeedLol': return Math.max(0, LOL_BASE_MOVE_SPEED + LOL_MOVE_SPEED_PER_SPE * (total('spe') - LOL_BASE_MOVE_SPEED_SPE));
     case 'missingHp': return Math.max(0, ctx.missingHp ?? 0);
     case 'targetMaxHp': return target?.max ?? 0;
     case 'targetCurrentHp': return target?.current ?? 0;
@@ -95,7 +116,12 @@ function scalingValue(stat: ScalingStat, ctx: EffectContext, target: TargetInfo 
   }
 }
 
-const NO_DICE = new Set<string>(['baseAd', 'bonusAd', 'bonusHp', 'bonusMana', 'bonusArmor', 'bonusMr', 'level', 'missingHp', 'targetMaxHp', 'targetCurrentHp', 'targetMissingHp', 'targetArmor', 'targetMr', 'targetSpe', 'dealtDamage', 'effectStacks', 'currentMana']);
+const NO_DICE = new Set<string>(['baseAd', 'bonusAd', 'bonusHp', 'bonusMana', 'bonusArmor', 'bonusMr', 'level', 'missingHp', 'targetMaxHp', 'targetCurrentHp', 'targetMissingHp', 'targetArmor', 'targetMr', 'targetSpe', 'dealtDamage', 'effectStacks', 'currentMana', 'bonusManaRegen100', 'bonusManaLol', 'moveSpeedLol', 'bonusAtkSpePct', 'atkSpePct', 'adLol']);
+/** Velocidad de movimiento del LoL para el escalado \u00abVelocidad de movimiento total (LoL)\u00bb. */
+export const LOL_BASE_MOVE_SPEED = 335;
+export const LOL_MOVE_SPEED_PER_SPE = 25;
+/** SPE de la app que equivale a LOL_BASE_MOVE_SPEED (la de nivel 1 de casi todos los roles). */
+export const LOL_BASE_MOVE_SPEED_SPE = 6;
 
 /** Diferencia por rango: factor de la regla para este portador (a distancia = rangedPct %; cuerpo a cuerpo o rango desconocido = 1). */
 export function rangedFactor(rule: Pick<EffectRule, 'rangedPct'>, ctx: Pick<EffectContext, 'melee'> | undefined): number {
@@ -150,6 +176,13 @@ export function ruleBreakdown(rule: EffectRule, ctx: EffectContext, target?: Tar
     const raw = ctx.stats[SCALING_KEY[ratio.stat] ?? ratio.stat];
     const diced = roll && !NO_DICE.has(ratio.stat) && typeof raw === 'string' && /d/i.test(raw) ? ` 🎲 ${raw}` : '';
     parts.push(`${fmt(ratio.pct)}% ${scalingLabel(ratio.stat)} (${fmt(base)}${diced}) = ${fmt(add)}`);
+  }
+  // \u00abEscala con tu vida faltante\u00bb (Retribuci\u00f3n): \u00d7 vida faltante del portador, lineal (vida llena = 0; sin dato = vida llena).
+  if (rule.selfMissingHpScale) {
+    const frac = Math.max(0, Math.min(1, 1 - (ctx.hpPct ?? 100) / 100));
+    const before = value;
+    value = value * frac;
+    parts.push(`tu vida faltante ${fmt(frac * 100)}% \u2192 \u00d7 ${fmt(Math.round(frac * 1000) / 1000)} (${fmt(before)} \u2192 ${fmt(value)})`);
   }
   if (rule.missingHpScalePct && target && target.max > 0) {
     const frac = Math.max(0, Math.min(1, (target.max - target.current) / target.max));
@@ -210,10 +243,24 @@ export function participantContext(participant: CombatParticipant, level: number
   const context = baseParticipantContext(participant, level, extra);
   if (!context) return null;
   context.ctx.melee = isMeleeRange(statNumber(context.ctx.stats.range));
+  context.ctx.outOfCombatTurns = turnsOutOfChampionCombat(participant);
   // «Vida faltante» del portador: con su vida del combate en este momento.
   const hp = participantHp(participant);
   if (hp && typeof hp.max === 'number') context.ctx.missingHp = Math.max(0, hp.max - hp.current);
+  if (hp && typeof hp.max === 'number' && hp.max > 0) context.ctx.hpPct = (hp.current / hp.max) * 100;
   return context;
+}
+
+/**
+ * Condici\u00f3n de vida del portador en reglas \u00abSiempre\u00bb (Ahora y siempre): \u00abvida por encima de X%\u00bb (hpAbovePct) y / o
+ * \u00abpor debajo de X%\u00bb (hpBelowPct), estrictas (justo en X% no vale ninguna). Se mira con la vida de ese momento; sin dato = 100%.
+ */
+export function selfHpOk(rule: Pick<EffectRule, 'trigger' | 'hpAbovePct' | 'hpBelowPct'>, ctx: Pick<EffectContext, 'hpPct'> | undefined): boolean {
+  if (rule.trigger !== 'always') return true;
+  const pct = ctx?.hpPct ?? 100;
+  if (rule.hpAbovePct != null && !(pct > rule.hpAbovePct)) return false;
+  if (rule.hpBelowPct != null && !(pct < rule.hpBelowPct)) return false;
+  return true;
 }
 
 /** Rango de ataque total de unas stats y si cuenta como cuerpo a cuerpo (rango ≤ 1) o a distancia (rango > 1). */
@@ -242,7 +289,7 @@ function itemContext(participant: CombatParticipant, level: number, extra: StatL
     const player = PLAYERS.find(p => p.name === participant.sourceId);
     if (!player) return null;
     return {
-      ctx: { stats: { ...playerTotalLine(player.sheet, player.equipamiento, level, extra), bonus: playerBonusLine(player.sheet, player.equipamiento, extra) } as Stats, level },
+      ctx: { stats: { ...playerTotalLine(player.sheet, player.equipamiento, level, extra), bonus: playerBonusLine(player.sheet, player.equipamiento, extra), lolTotalAd: playerLolStatTotal('ad', player.sheet, player.equipamiento, level, extra) } as Stats, level },
       items: equippedItems(player.equipamiento),
     };
   }
@@ -277,7 +324,7 @@ function withNumericBonuses(base: Record<string, unknown>, extra: StatLine[]): R
       const parsed = typeof current === 'number' ? current : Number(current);
       const start = Number.isFinite(parsed) ? parsed : (current == null || current === '' ? 0 : null);
       if (start == null) continue;
-      stats[key] = Math.round((start + add) * 1000) / 1000;
+      stats[key] = isNonStackingKey(key as StatKey) ? combinePenPct([start, add]) : Math.round((start + add) * 1000) / 1000;
     }
   }
   return stats;
@@ -288,16 +335,24 @@ export function alwaysOnLines(effects: ActiveNamedEffect[], ctx: EffectContext):
   const lines: StatLine[] = [];
   for (const effect of effects) {
     for (const rule of effect.config.rules) {
-      if (rule.trigger !== 'always' || rule.appliesTo === 'target' || rule.permanent || !STAT_KINDS.has(rule.kind) || !rangeOk(rule, ctx)) continue;
+      if (rule.trigger !== 'always' || rule.appliesTo === 'target' || rule.permanent || !STAT_KINDS.has(rule.kind) || !rangeOk(rule, ctx) || !outOfCombatOk(rule, ctx.outOfCombatTurns) || !selfHpOk(rule, ctx)) continue;
+      // Fuerza adaptativa (Fervor noxiano): puntos del LoL en la l\u00ednea; playerTotalLine decide AD o AP.
+      if (rule.kind === 'stat' && rule.stat === ADAPTIVE_FORCE_STAT) {
+        const af = Math.round(ruleAmount(rule, ctx) * 1000) / 1000;
+        if (af > 0) lines.push(withLolStatBonus(emptyStatLine(), { af }));
+        continue;
+      }
       const stat = ruleStat(rule);
       if (!stat) continue;
       const lol = ruleLolAdAp(rule);
       if (lol) {
-        if (!lol.value) continue;
+        // AD / AP del LoL: fijo + escalados (Luz primera: 15 AP por cada 100% de regen. de man\u00e1), en valor del LoL; la ficha lo convierte una vez.
+        const lolTotal = Math.round(ruleAmount(rule, ctx) * 1000) / 1000;
+        if (!(lolTotal > 0)) continue;
         const line = emptyStatLine();
-        const converted = lolToDice(lol.stat, Math.max(0, lol.value));
+        const converted = lolToDice(lol.stat, lolTotal);
         line[stat] = converted?.text ?? '0';
-        withLolStatBonus(line, { [lol.stat]: lol.value });
+        withLolStatBonus(line, { [lol.stat]: lolTotal });
         lines.push(line);
         continue;
       }
@@ -521,7 +576,7 @@ export const HITS_PREFIX = 'hits:';
 const HIT_DEDUPE_MS = 2500;
 const hitDedupe = new Map<string, number>();
 
-export type EffectTriggerName = 'on-attack' | 'on-hit' | 'on-ability-hit' | 'on-ability-damage' | 'on-cc' | 'on-deal-any' | 'on-deal-physical' | 'on-deal-magic' | 'on-deal-true' | 'on-deal-or-cc' | 'on-use' | 'on-takedown' | 'hp-below' | 'on-damage-taken' | 'on-attacked' | 'each-turn' | 'energized-max' | 'on-ultimate-use' | 'on-enemy-ultimate-use' | 'combat-start' | 'combat-entry' | 'when-ready' | 'on-survived-hit' | 'on-death';
+export type EffectTriggerName = 'on-attack' | 'on-hit' | 'on-ability-hit' | 'on-ability-damage' | 'on-cc' | 'on-deal-any' | 'on-deal-physical' | 'on-deal-magic' | 'on-deal-true' | 'on-deal-or-cc' | 'on-use' | 'on-takedown' | 'hp-below' | 'on-damage-taken' | 'on-attacked' | 'each-turn' | 'energized-max' | 'on-ultimate-use' | 'on-enemy-ultimate-use' | 'combat-start' | 'combat-entry' | 'when-ready' | 'on-survived-hit' | 'on-death' | 'on-ally-heal-shield';
 
 /** Efectos con reglas «Vigor al máximo». */
 export const vigorEffects = (effects: ActiveNamedEffect[]): ActiveNamedEffect[] =>
@@ -670,14 +725,21 @@ export async function fireEffectRules(options: {
   basicAttack?: boolean;
   /** \u00abAl matar / asistir\u00bb: el derrotado (para \u00abSolo derribos de campeones\u00bb). */
   takedownOf?: string;
+  /** on-ability-damage: todos los objetivos da\u00f1ados por la habilidad (las reglas \u00abQuemadura\u00bb al objetivo queman a todos). */
+  allTargetIds?: string[];
   /** Habilidad: ¿ha hecho daño a algún enemigo? (false = no gasta cargas de combate). Ausente = sí. */
   damaged?: boolean;
   /** Daño que acaba de recibir el portador (reglas on-damage-taken con fromDamagePct). */
   incomingDamage?: number;
+  /** Al recibir da\u00f1o / un AA: tipo del da\u00f1o recibido y quien lo hace (si se saben; \u00abSolo da\u00f1o recibido de...\u00bb). */
+  incomingType?: 'physical' | 'magic' | 'true';
+  incomingFromId?: string;
   /** on-cc: ¿el control aplicado inmoviliza? (las reglas «Solo inmovilizaciones» lo necesitan). */
   ccImmobilizing?: boolean;
   /** on-cc: \u00bfel control es una ralentizaci\u00f3n? (\u00ab...o ralentizar si es cuerpo a cuerpo\u00bb). */
   ccSlow?: boolean;
+  /** on-hit de AA: \u00bfel AA ha sido cr\u00edtico? (\u00abSi es cr\u00edtico, reduce el CD\u00bb). */
+  critical?: boolean;
 }): Promise<EffectFireResult> {
   const { trigger, effects, ctx: ctxIn, targetIds, participants, level, callbacks, bearer } = options;
   // Copia: effectStacks cambia por efecto (escalado \u00abCargas permanentes de este efecto\u00bb).
@@ -691,15 +753,18 @@ export async function fireEffectRules(options: {
   if (basicAttack) {
     const seen = new Set<string>();
     for (const effect of effects) {
-      const by = effect.config.cooldownReducedOnAttack;
+      // Cr\u00edtico: usa \u00abSi es cr\u00edtico, reduce\u00bb en lugar del normal (no se suman).
+      const onCrit = options.critical === true && !!effect.config.cooldownReducedOnCrit && effect.config.cooldownReducedOnCrit > 0;
+      const by = onCrit ? effect.config.cooldownReducedOnCrit! : effect.config.cooldownReducedOnAttack;
       if (!by || !(by > 0) || seen.has(effect.base)) continue;
       seen.add(effect.base);
       const cut = reduceCooldownOnAttack(bonuses, effect.base, by);
       if (!cut) continue;
       bonuses = cut.bonuses;
       result.changed = true;
-      result.log.push(`CD de ${effect.name}: ${fmt(cut.before)} → ${fmt(cut.after)} (AA)${cut.after <= 0 ? ' · disponible' : ''}`);
-      result.chips.push({ kind: 'cd', text: `CD ${effect.name} ${Math.ceil(cut.before)}→${Math.ceil(cut.after)} (AA)`, title: `Cada AA reduce el CD ${fmt(by)} t.` });
+      const why = onCrit ? 'AA cr\u00edtico' : 'AA';
+      result.log.push(`CD de ${effect.name}: ${fmt(cut.before)} \u2192 ${fmt(cut.after)} (${why}, \u2212${fmt(by)} t.)${cut.after <= 0 ? ' \u00b7 disponible' : ''}`);
+      result.chips.push({ kind: 'cd', text: `CD ${effect.name} ${Math.ceil(cut.before)}\u2192${Math.ceil(cut.after)} (${why})`, title: onCrit ? `Cr\u00edtico: reduce el CD ${fmt(by)} t.` : `Cada AA reduce el CD ${fmt(by)} t.` });
     }
   }
   const nameOf = (id: string) => participants.find(p => p.id === id)?.name ?? id;
@@ -763,6 +828,26 @@ export async function fireEffectRules(options: {
     return picked;
   };
   const isBearer = (id: string) => !!bearer && id === bearer.id;
+  // \u00abElegir objetivos al aplicar (\u00e1rea)\u00bb: ventana con los de su bando vivos; el portador sale pero sin marcar. Una vez por efecto y disparo.
+  const areaPickCache = new Map<string, string[] | null>();
+  const areaAllyTargets = async (effect: ActiveNamedEffect, rule: EffectRule): Promise<string[] | null> => {
+    if (areaPickCache.has(effect.base)) return areaPickCache.get(effect.base) ?? null;
+    const me = bearer ? participants.find(p => p.id === bearer.id) : undefined;
+    const side = participants.filter(p => !p.defeated && (participantHp(p)?.current ?? 1) > 0 && (!me || p.id === me.id || !isEnemyOf(p, me)));
+    const heal = rule.kind === 'heal';
+    const picked = await askCombatPick({
+      title: `${effect.name}: \u00bfa qui\u00e9n alcanza?`,
+      body: `${heal ? 'Curaci\u00f3n' : 'Escudo'} en \u00e1rea de ${bearerName}: marca a los de su bando que alcanza (${bearerName} tambi\u00e9n, solo si est\u00e1 dentro). \u00abNinguno\u00bb o Escape = no ${heal ? 'cura' : 'protege'} a nadie.`,
+      options: side.map(p => {
+        const hp = participantHp(p);
+        return { id: p.id, label: `${p.name}${me && p.id === me.id ? ' (portador)' : ''}`, ...(hp ? { hint: `${fmt(hp.current)}${hp.max ? ` / ${fmt(hp.max)}` : ''} PV` } : {}) };
+      }),
+      confirmLabel: heal ? 'Curar seleccionados' : 'Proteger seleccionados',
+      noneLabel: 'Ninguno',
+    });
+    areaPickCache.set(effect.base, picked);
+    return picked;
+  };
   // \u00abSolo inmovilizaciones\u00bb (+ \u00ab...o ralentizar si cuerpo a cuerpo\u00bb) y \u00abSolo si el objetivo es un campe\u00f3n\u00bb.
   const ccGateOk = (rule: EffectRule) => !(rule.trigger === 'on-cc' && rule.ccImmobilizeOnly) || !!options.ccImmobilizing || (!!rule.ccSlowIfMelee && !!options.ccSlow && ctx.melee === true);
   const championTargets = (ids: string[]) => ids.filter(id => !isBearer(id) && participants.some(p => p.id === id) && !isNonChampion(id));
@@ -777,6 +862,10 @@ export async function fireEffectRules(options: {
     const label = effect.name;
     const origin = `${label} (${effect.item})`;
     for (const { rule, index } of rules) {
+      if (!outOfCombatOk(rule, ctx.outOfCombatTurns)) {
+        result.log.push(`${origin}: ${bearerName} ha combatido con campeones enemigos hace ${fmt(ctx.outOfCombatTurns ?? 0)} t. (hacen falta ${rule.outOfCombatTurns} fuera de combate) \u2192 no se aplica`);
+        continue;
+      }
       if (!ccGateOk(rule)) {
         if (options.ccSlow) result.log.push(`${origin}: ralentizar solo cuenta si ${bearerName} es cuerpo a cuerpo \u2192 no se aplica`);
         continue;
@@ -787,7 +876,7 @@ export async function fireEffectRules(options: {
       }
       ctx.effectStacks = effectStackCount(effect);
       const source = `fx:${effect.base}:${index}`;
-      const to = ruleAppliesTo(rule);
+      const to = rule.pickTargets && (rule.kind === 'heal' || rule.kind === 'shield' || rule.kind === 'shield-magic' || rule.kind === 'shield-physical') ? 'allies' : ruleAppliesTo(rule);
       // «Objetivo + cercanos» (Hendidura): se eligen el objetivo y los enemigos de alrededor (una vez por efecto).
       // «Solo cercanos»: los mismos sin el objetivo principal. «Aliados»: se eligen aparte (portador incluido si se marca).
       let ruleTargets = targets;
@@ -817,8 +906,19 @@ export async function fireEffectRules(options: {
       }
       if ((to === 'area' || to === 'nearby') && targets.length > 0) ruleTargets = await areaTargets(effect, targets);
       if (to === 'nearby') ruleTargets = ruleTargets.filter(id => id !== targets[0]);
-      if (to === 'allies') {
-        ruleTargets = await allyTargets(effect);
+      if (to === 'allies' && rule.pickTargets) {
+        const picked = await areaAllyTargets(effect, rule);
+        if (picked === null) { manual(`${label}: elegir a qui\u00e9n alcanza (${rule.kind})`); continue; }
+        if (picked.length === 0) {
+          result.notes.push(`${label}: no alcanza a nadie`);
+          result.log.push(`${origin}: \u00e1rea \u2192 nadie elegido (no se aplica)`);
+          continue;
+        }
+        ruleTargets = picked;
+        result.log.push(`${origin}: \u00e1rea \u2192 ${picked.map(nameOf).join(', ')}`);
+      } else if (to === 'allies') {
+        // \u00abAl curar o escudar a un aliado\u00bb (Torrentes): \u00abAliados\u00bb = el portador + el aliado curado / escudado (sin elegir).
+        ruleTargets = trigger === 'on-ally-heal-shield' ? [...new Set([...(bearer ? [bearer.id] : []), ...targets])] : await allyTargets(effect);
         if (ruleTargets.length === 0) { manual(`${label}: elegir aliados (${rule.kind})`); continue; }
         result.log.push(`${origin}: aliados → ${ruleTargets.map(nameOf).join(', ')}`);
       }
@@ -891,13 +991,15 @@ export async function fireEffectRules(options: {
         if (rule.cooldownOnProc) procCooldown = true;
       }
       if (rule.unseenTurns && trigger === 'each-turn' && bearer) {
-        if (marker(bonuses, `seen:${effect.base}`)) {
+        // Invisible / camuflaje (estado activo del portador): cuenta como no visto aunque le hayan golpeado y arma al momento.
+        const hiddenNow = (bearerEntry?.effects ?? []).some(entry => (entry.duration ?? 0) > 0 && /invisib|camufl/.test(String(entry.name ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()));
+        if (!hiddenNow && marker(bonuses, `seen:${effect.base}`)) {
           result.log.push(`${origin}: ha sido visto este turno → no arma la invisibilidad`);
           continue;
         }
         const key = `unseen:${effect.base}`;
         const found = bonuses.find(bonus => bonus.source === key);
-        const next = (found?.amount ?? 0) + 1;
+        const next = hiddenNow ? Math.max(rule.unseenTurns, (found?.amount ?? 0) + 1) : (found?.amount ?? 0) + 1;
         bonuses = found
           ? bonuses.map(bonus => bonus.source === key ? { ...bonus, amount: next } : bonus)
           : [...bonuses, { id: `unseen-${effect.base}`, stat: 'buff', amount: next, source: key, label: `${label} oculto ${next}`.slice(0, 80) }];
@@ -907,10 +1009,11 @@ export async function fireEffectRules(options: {
           continue;
         }
         bonuses = setMarker(bonuses, 'armed', `armed-item:${effect.base}`, 99, `${effect.name} (AA armado)`);
-        result.log.push(`${origin}: invisible y AA armado (${rule.dice || 'daño armado'})`);
+        result.log.push(`${origin}: ${hiddenNow ? 'invisible' : `${next} t. sin ser visto`} \u2192 siguiente AA armado`);
       }
       if ((trigger === 'on-damage-taken' || trigger === 'on-attacked') && (rule.unseenTurns || rule.armedTurnsAfterSeen || effect.config.rules.some(entry => entry.unseenTurns))) {
-        bonuses = setMarker(bonuses, 'cooldown', `seen:${effect.base}`, 1, `${effect.name} (visto)`);
+        // 2 t.: los bonus bajan al empezar el turno del portador, as\u00ed que con 1 ya no estar\u00eda al mirar si arma (visto = no arma ese turno).
+        bonuses = setMarker(bonuses, 'cooldown', `seen:${effect.base}`, 2, `${effect.name} (visto)`);
         bonuses = bonuses.filter(bonus => bonus.source !== `unseen:${effect.base}`);
         if (marker(bonuses, `armed-item:${effect.base}`)) {
           const window = rule.armedTurnsAfterSeen ?? effect.config.rules.find(entry => entry.armedTurnsAfterSeen)?.armedTurnsAfterSeen ?? 2;
@@ -919,7 +1022,7 @@ export async function fireEffectRules(options: {
         }
         result.changed = true;
       }
-      if (rule.kind === 'damage' && effect.config.rules.some(entry => entry.unseenTurns) && trigger === 'on-hit') {
+      if (rule.kind === 'damage' && effect.config.rules.some(entry => entry.unseenTurns || entry.kind === 'arm-aa') && trigger === 'on-hit') {
         if (!marker(bonuses, `armed-item:${effect.base}`)) {
           result.log.push(`${origin}: AA no armado (hace falta estar o haber estado invisible)`);
           continue;
@@ -1062,7 +1165,7 @@ export async function fireEffectRules(options: {
           }
           if (rule.counterOnly) continue;
           if (!calc.value) continue;
-          bonuses = upsertStacking(bonuses, source, stat, calc.value, rule, turns, label);
+          bonuses = upsertStacking(bonuses, source, stat, calc.value, rule, turns, rule.alternateName ? `${label} \u00b7 ${rule.alternateName}`.slice(0, 80) : label);
           const entry = bonuses.find(bonus => bonus.source === source);
           const stackText = entry?.maxStacks ? ` · stack ${entry.stacks ?? 1}/${entry.maxStacks}` : '';
           result.changed = true;
@@ -1183,7 +1286,9 @@ export async function fireEffectRules(options: {
             result.log.push(`${origin}: zona marcada ${durationText(turns)} en ${ruleTargets.map(nameOf).join(', ')}`);
           }
           if (trigger === 'on-hit' && marker(bonuses, `armed-item:${effect.base}`)) {
-            bonuses = bonuses.filter(bonus => bonus.source !== `armed-item:${effect.base}`);
+            bonuses = bonuses.filter(bonus => bonus.source !== `armed-item:${effect.base}` && bonus.source !== `unseen:${effect.base}`);
+            // Atacar le descubre: para volver a armarlo tiene que pasar otro turno sin ser visto.
+            if (effect.config.rules.some(entry => entry.unseenTurns)) bonuses = setMarker(bonuses, 'cooldown', `seen:${effect.base}`, 2, `${effect.name} (visto)`);
             result.changed = true;
             result.log.push(`${origin}: se gasta el AA armado`);
           }
@@ -1344,6 +1449,35 @@ export async function fireEffectRules(options: {
             if (rule.cooldownOnProc) procCooldown = true;
             break;
           }
+          // \u00abCuando est\u00e9 disponible\u00bb + escudo al portador (Rookern kaeniko): rellena hasta el valor completo, no acumula.
+          // Marca shieldfill:<efecto> = lo que dio este efecto; lo que queda = m\u00edn(marca, escudo de ese tipo ahora); se a\u00f1ade solo lo que falta.
+          if (trigger === 'when-ready' && isShieldKind(rule.kind)) {
+            const fillSource = `shieldfill:${effect.base}${rule.kind === 'shield-magic' ? '|magic' : rule.kind === 'shield-physical' ? '|physical' : ''}`.slice(0, 80);
+            const old = bonuses.find(bonus => bonus.source === fillSource);
+            const pools = bearerEntry ? participantHpPools(bearerEntry) : null;
+            const inPool = rule.kind === 'shield-magic' ? pools?.magicShield : rule.kind === 'shield-physical' ? pools?.physicalShield : pools?.shield;
+            const left = old ? Math.max(0, Math.min(old.amount, inPool ?? old.amount)) : 0;
+            const add = Math.max(0, amount - left);
+            const grant: CombatBonus = { id: old?.id ?? `fill-${bearer?.id ?? 'self'}-${effect.base}`.slice(0, 64), stat: 'buff', amount, source: fillSource, label: label.slice(0, 80) };
+            const keepGrant = () => { bonuses = [...bonuses.filter(bonus => bonus.source !== fillSource), grant]; result.changed = true; };
+            if (add <= 0) {
+              // Ya est\u00e1 lleno: nada que a\u00f1adir (sin aviso, salta cada turno); solo se actualiza el tope si ha cambiado.
+              if (!old || old.amount !== amount) keepGrant();
+              break;
+            }
+            if (!callbacks.onSelfPool) { manual(`${label}: ${word} +${add} (hasta ${amount})`); break; }
+            const undoFill = await callbacks.onSelfPool(rule.kind, add);
+            if (!undoFill) break;
+            result.undos.push(undoFill);
+            keepGrant();
+            result.notes.push(`${label}: ${word} +${add} (hasta ${amount})`);
+            result.chips.push({ kind: 'shield', text: `+${add} ${shieldWord(rule.kind)}${left > 0 ? ` (hasta ${amount})` : ''}`, title: `${label} \u2192 ${bearerName} \u00b7 se rellena, no se acumula` });
+            result.log.push(`${origin}: ${word} a ${bearerName} = ${calc.text}${final ? ` \u00b7 al aplicar: ${final.text}` : ''} \u00b7 quedaban ${left} de este efecto \u2192 +${add} (tope ${amount}, no se acumula)`);
+            break;
+          }
+          // \u00abLo que sobra \u2192 vida temporal\u00bb: con la vida del portador antes de curar.
+          const meHp = rule.kind === 'heal' && rule.overhealTempHpTurns && bearerEntry ? participantHp(bearerEntry) : null;
+          const overheal = meHp && typeof meHp.max === 'number' ? Math.max(0, Math.round(meHp.current + amount - meHp.max)) : 0;
           if (!callbacks.onSelfPool) { manual(`${label}: ${word} ${amount}`); break; }
           const undo = await callbacks.onSelfPool(rule.kind, amount);
           if (undo) {
@@ -1351,6 +1485,33 @@ export async function fireEffectRules(options: {
             result.notes.push(`${label}: ${word} +${amount}`);
             result.chips.push({ kind: rule.kind === 'heal' || rule.kind === 'mana' ? rule.kind : 'shield', text: `+${amount} ${rule.kind === 'heal' ? 'PV' : isShieldKind(rule.kind) ? shieldWord(rule.kind) : 'maná'}`, title: `${label} → ${bearerName}` });
             result.log.push(`${origin}: ${word} a ${bearerName} = ${calc.text}${final ? ` · al aplicar: ${final.text}` : amount !== calc.value ? ` → ${amount} (redondeo ↓)` : ''}`);
+            // Escudo con duraci\u00f3n (regla / efecto, > 0): marca shield:item:<efecto>|<tipo> con lo dado; al caducar (empieza el turno
+            // del portador) Combate quita lo que quede de ese tipo de escudo (como los escudos de habilidad). Reaplicar suma y renueva.
+            const shieldTurns = rule.duration ?? duration;
+            if (isShieldKind(rule.kind) && shieldTurns && shieldTurns > 0) {
+              const expirySource = `shield:item:${effect.base}${rule.kind === 'shield-magic' ? '|magic' : rule.kind === 'shield-physical' ? '|physical' : ''}`.slice(0, 80);
+              const had = bonuses.find(bonus => bonus.source === expirySource);
+              const turns = combatTurns(shieldTurns);
+              bonuses = [...bonuses.filter(bonus => bonus.source !== expirySource), { id: had?.id ?? newBonusId(), stat: 'buff', amount: amount + Math.max(0, had?.amount ?? 0), turns, source: expirySource, label: `${effect.name}`.slice(0, 80) }];
+              result.changed = true;
+              result.log.push(`${origin}: el ${shieldWord(rule.kind)} caduca en ${durationText(turns)}`);
+            }
+          }
+          if (overheal > 0 && rule.overhealTempHpTurns) {
+            const turns = combatTurns(rule.overhealTempHpTurns);
+            const grantSource = `${TEMP_HP_PREFIX}${effect.base}`;
+            const old = bonuses.find(bonus => bonus.source === grantSource);
+            const pools = bearerEntry ? participantHpPools(bearerEntry) : null;
+            const oldLeft = old ? Math.max(0, Math.min(old.amount, pools?.tempHp ?? old.amount)) : 0;
+            const delta = overheal - oldLeft;
+            if (delta !== 0) {
+              const undoTemp = await callbacks.onSelfPool('temp', delta);
+              if (undoTemp) result.undos.push(undoTemp);
+            }
+            bonuses = [...bonuses.filter(bonus => bonus.source !== grantSource), { id: `temphp-${bearer?.id ?? 'self'}-${effect.base}`.slice(0, 64), stat: 'buff', amount: overheal, turns, source: grantSource, label: label.slice(0, 80) }];
+            result.changed = true;
+            result.chips.push({ kind: 'shield', text: `+${overheal} vida temporal (${durationText(turns)})`, title: `${label} \u00b7 lo que sobra de la cura` });
+            result.log.push(`${origin}: sobran ${overheal} de la cura (vida ${fmt(meHp!.current)} + ${amount} > m\u00e1x. ${fmt(meHp!.max ?? 0)}) \u2192 +${overheal} vida temporal ${durationText(turns)}${oldLeft ? ` (sustituye ${oldLeft} que quedaban)` : ''}`);
           }
           break;
         }
@@ -1403,6 +1564,33 @@ export async function fireEffectRules(options: {
           }
           break;
         }
+        case 'burn': {
+          // Quemadura (Inflamar): da\u00f1o por tramo en el objetivo (bonus burn:<efecto>:<portador>|<tipo>); tramo al empezar cada turno del quemado.
+          if (!callbacks.onTargetBonuses) { manual(`${label}: quemadura (aplicar a mano)`); break; }
+          const all = trigger === 'on-ability-damage' && to === 'target' && options.allTargetIds?.length ? [...new Set(options.allTargetIds)] : ruleTargets;
+          const ids = all.filter(id => !isBearer(id) && participants.some(p => p.id === id && !p.defeated));
+          const type = rule.damageType ?? 'magic';
+          const raw = rule.duration ?? duration ?? 1;
+          const ticks = Math.max(1, Math.min(99, Math.round(raw > 0 ? raw : 1)));
+          const done: string[] = [];
+          for (const id of ids) {
+            const calc = ruleBreakdown(rule, ctx, targetInfo(id, ''), true);
+            const per = Math.max(0, Math.ceil(calc.value));
+            if (!(per > 0)) continue;
+            const source = burnSource(effect.base, bearer?.id ?? '', type);
+            const had = (participants.find(p => p.id === id)?.bonuses ?? []).some(bonus => bonus.source === source);
+            const undo = await callbacks.onTargetBonuses(id, current => [...current.filter(bonus => bonus.source !== source), { id: newBonusId(), stat: 'buff', amount: per, turns: ticks, source, label: `${label}${bearer ? ` (de ${bearer.name})` : ''}`.slice(0, 80) }]);
+            if (undo) result.undos.push(undo);
+            done.push(nameOf(id));
+            result.log.push(`${origin}: quemadura a ${nameOf(id)}${had ? ' (renueva)' : ''}: ${fmt(per)} de da\u00f1o ${DAMAGE_WORD[type]} al empezar cada turno suyo \u00d7 ${ticks} t. = ${fmt(per * ticks)} en total (${calc.text})`);
+          }
+          if (done.length) {
+            result.notes.push(`${label}: quemadura a ${done.join(', ')}`);
+            result.chips.push({ kind: 'debuff', text: `\u{1F525} ${done.join(', ')}`, title: `${label}: quemadura` });
+            if (rule.cooldownOnProc) procCooldown = true;
+          }
+          break;
+        }
         case 'vulnerable': {
           if (!callbacks.onApplySourcedEffect || ruleTargets.length === 0) { manual(`${label}: Vulnerable +${formulaText(rule)}%`); break; }
           const calc = ruleBreakdown(rule, ctx);
@@ -1424,11 +1612,31 @@ export async function fireEffectRules(options: {
           result.log.push(`${origin}: Vulnerable (recibe +${pct}% de da\u00f1o de todas las fuentes; ${calc.text}) a ${parts.join(', ')}`);
           break;
         }
-        case 'damage-amp':
-          result.log.push(`${origin}: +${formulaText(rule)}% de daño (se aplica al infligir cada golpe)`);
+        case 'damage-amp': {
+          if (rule.trigger === 'always') {
+            result.log.push(`${origin}: +${formulaText(rule)}% de da\u00f1o (se aplica al infligir cada golpe)`);
+            break;
+          }
+          // Con disparador (Voluntad concentrada): una carga por disparo (hasta el m\u00e1x.), renueva la duraci\u00f3n; el % es por carga.
+          // Se pone DESPU\u00c9S del golpe que la gana: ese golpe no la usa (la lee damageAmpRules en los siguientes).
+          const per = Math.round(ruleBreakdown(rule, ctx).value * 100) / 100;
+          if (!(per > 0)) break;
+          const max = Math.max(1, Math.trunc(rule.maxStacks ?? 1));
+          const turns = combatTurns(rule.duration ?? duration ?? 1);
+          const prev = bonuses.find(bonus => bonus.source === source);
+          const stacks = Math.min(max, (prev?.stacks ?? 0) + 1);
+          const total = Math.round(per * stacks * 100) / 100;
+          const what = rule.ampSource === 'ability' ? ' de habilidades' : rule.ampSource === 'attack' ? ' de AA' : '';
+          bonuses = [...bonuses.filter(bonus => bonus.source !== source), { id: prev?.id ?? newBonusId(), stat: 'buff', amount: per, stacks, maxStacks: max, turns, source, label: `${label}: +${fmt(total)}% da\u00f1o${what}`.slice(0, 80) }];
+          result.changed = true;
+          if (rule.cooldownOnProc) procCooldown = true;
+          result.notes.push(`${label}: ${stacks}/${max} cargas (+${fmt(total)}% da\u00f1o${what})`);
+          result.chips.push({ kind: 'buff', text: `${label} ${stacks}/${max} \u00b7 +${fmt(total)}%`, title: `+${fmt(per)}% de da\u00f1o${what} por carga \u00b7 ${turns} t. (se renueva con cada carga)` });
+          result.log.push(`${origin}: carga ${prev?.stacks ?? 0} \u2192 ${stacks}/${max} \u2192 +${fmt(total)}% de da\u00f1o${what} (${fmt(per)}% por carga) durante ${turns} t.; el golpe que la gana no la usa`);
           break;
+        }
         case 'damage-reduction':
-          result.log.push(`${origin}: ${formulaText(rule)}% menos de daño${rule.vs === 'aa' ? ' de AA' : ''} (se aplica al recibir el golpe)`);
+          result.log.push(`${origin}: ${formulaText(rule)}% menos de daño${rule.vs === 'aa' ? ' de AA' : rule.vs === 'crit' ? ' de golpes cr\u00edticos' : ''} (se aplica al recibir el golpe)`);
           break;
         case 'execute': {
           const threshold = rule.targetHpBelowPct ?? rule.hpBelowPct ?? 5;
@@ -1457,6 +1665,47 @@ export async function fireEffectRules(options: {
               result.log.push(`${origin}: error al ejecutar a ${nameOf(id)}: ${message}`);
             }
           }
+          break;
+        }
+        case 'cost-amp': {
+          // \u00abCoste de habilidades +X%\u00bb (Man\u00e1 hecho real): marca costamp:<efecto> en el portador mientras dure; la lee el gasto de cada habilidad.
+          const pct = Math.round(ruleBreakdown(rule, ctx).value * 100) / 100;
+          if (!(pct > 0)) break;
+          const turns = combatTurns(rule.duration ?? duration ?? 1);
+          const costSource = `${COST_AMP_PREFIX}${effect.base}`.slice(0, 80);
+          bonuses = [...bonuses.filter(bonus => bonus.source !== costSource), { id: `costamp-${effect.base}`.slice(0, 64), stat: 'buff', amount: pct, turns, source: costSource, label: label.slice(0, 80) }];
+          result.changed = true;
+          result.notes.push(`${label}: habilidades +${fmt(pct)}% de coste`);
+          result.chips.push({ kind: 'buff', text: `Coste habilidades +${fmt(pct)}% (${durationText(turns)})`, title: `${label}: el recurso de la barra que gastan las habilidades sube un ${fmt(pct)}%` });
+          result.log.push(`${origin}: las habilidades de ${bearerName} cuestan +${fmt(pct)}% de recurso durante ${durationText(turns)}`);
+          break;
+        }
+        case 'arm-aa': {
+          // \u00abArmar el siguiente AA\u00bb: con turnos sin ser visto lo arma el bloque de arriba; sin ellos, se arma al dispararse (dura lo de la regla / efecto; sin duraci\u00f3n, hasta usarlo).
+          if (!rule.unseenTurns && bearer) {
+            const turns = rule.duration ?? duration;
+            bonuses = setMarker(bonuses, 'armed', `armed-item:${effect.base}`, turns && turns > 0 ? combatTurns(turns) : 99, `${effect.name} (AA armado)`);
+            result.changed = true;
+            result.log.push(`${origin}: siguiente AA armado`);
+          }
+          break;
+        }
+        case 'crit-strike': {
+          // Con otro disparador (Al usar la R\u2026): arma N cargas de AA cr\u00edtico en el portador (critcharge:<efecto>, dura lo de la regla / efecto);
+          // cada AA f\u00edsico gasta una (forcedCritFor + spendCritCharge). El CD lo pone el efecto al dispararse.
+          if (trigger !== 'on-hit' && trigger !== 'on-attack') {
+            if (!bearer) break;
+            const charges = Math.max(1, Math.floor(rule.critCharges ?? 1));
+            const turns = combatTurns(rule.duration ?? duration ?? 1);
+            const chargeSource = `${CRIT_CHARGE_PREFIX}${effect.base}`;
+            bonuses = [...bonuses.filter(bonus => bonus.source !== chargeSource), { id: newBonusId(), stat: 'armed', amount: charges, turns, source: chargeSource, label: `${effect.name} (${charges} AA cr\u00edt.)`.slice(0, 80) }];
+            result.changed = true;
+            result.chips.push({ kind: 'buff', text: `${effect.name}: ${charges} AA cr\u00edt.`, title: durationText(turns) });
+            result.log.push(`${origin}: siguientes ${charges} AA cr\u00edticos al ${fmt(rule.critDamagePct ?? 100)}% del da\u00f1o cr\u00edtico total${rule.critIfCritPct ? ` (si ya era cr\u00edtico: ${fmt(rule.critIfCritPct)}%${rule.critIfCritTruePct ? ` y +${fmt(rule.critIfCritTruePct)}% del da\u00f1o como verdadero` : ''})` : ''} \u00b7 ${durationText(turns)}`);
+            break;
+          }
+          // El cr\u00edtico lo aplica el AA antes del da\u00f1o (forcedCritFor); aqu\u00ed solo queda en el registro (el CD lo pone el efecto).
+          result.log.push(`${origin}: AA cr\u00edtico al ${fmt(rule.critDamagePct ?? 100)}% del da\u00f1o cr\u00edtico total`);
           break;
         }
         case 'extra-action': {
@@ -1544,7 +1793,7 @@ export async function fireEffectRules(options: {
       }
       extraHits += await applyRules(effect, rules.filter(({ rule }) => isArmTrigger(rule.trigger)));
     }
-    const own = rules.filter(({ rule }) => matches(rule.trigger));
+    let own = rules.filter(({ rule }) => matches(rule.trigger));
     if (own.length === 0) continue;
     if (trigger === 'hp-below') {
       const me = bearer ? participants.find(p => p.id === bearer.id) : undefined;
@@ -1558,6 +1807,11 @@ export async function fireEffectRules(options: {
         continue;
       }
     }
+    // \u00abSolo derribos de campeones\u00bb: si el derrotado no es campe\u00f3n y todas las reglas lo piden, ni salta ni gasta el CD.
+    if (trigger === 'on-takedown' && options.takedownOf && isNonChampion(options.takedownOf) && own.every(({ rule }) => rule.championTakedownOnly)) {
+      result.log.push(`${effect.name} (${effect.item}): ${nameOf(options.takedownOf)} no es un campe\u00f3n \u2192 no se aplica (sin gastar CD)`);
+      continue;
+    }
     if (config.oncePerCombat && marker(bonuses, `once:${effect.base}`)) {
       result.notes.push(`${effect.name}: ya usado en este combate`);
       result.chips.push({ kind: 'cd', text: `${effect.name} ya usado` });
@@ -1569,6 +1823,58 @@ export async function fireEffectRules(options: {
       const why = own.some(({ rule }) => !ccGateOk(rule)) ? (options.ccSlow ? `ralentizar solo cuenta si ${bearerName} es cuerpo a cuerpo` : 'el control no inmoviliza') : 'ning\u00fan objetivo es un campe\u00f3n';
       result.log.push(`${effect.name} (${effect.item}): ${why} \u2192 no se aplica (sin gastar CD)`);
       continue;
+    }
+    // \u00abSolo da\u00f1o recibido de tipo X / de campeones\u00bb (Aguante noxiano): con el tipo y el atacante del golpe; si no se saben
+    // (da\u00f1o a mano) se pregunta una vez por efecto (en CD no se pregunta: lo para el CD). Si ninguna regla vale, ni salta ni gasta el CD.
+    if ((trigger === 'on-damage-taken' || trigger === 'on-attacked') && own.some(({ rule }) => rule.takenDamageTypes?.length || rule.takenFromChampionsOnly)) {
+      const inCd = !!config.cooldown && !config.perTargetCooldown && cooldownLeft(bonuses, effect.base) > 0;
+      const typeWord = (type: string) => (type === 'physical' ? 'f\u00edsico' : type === 'magic' ? 'm\u00e1gico' : 'verdadero');
+      const fromId = options.incomingFromId;
+      const fromKnown = !!fromId && participants.some(p => p.id === fromId);
+      let asked: boolean | undefined;
+      const kept: typeof own = [];
+      const why: string[] = [];
+      for (const entry of own) {
+        const types = entry.rule.takenDamageTypes ?? [];
+        const typeOk = !types.length ? true : options.incomingType ? types.includes(options.incomingType) : undefined;
+        const champOk = !entry.rule.takenFromChampionsOnly ? true : fromKnown ? !isNonChampion(fromId!) && fromId !== bearer?.id : undefined;
+        if (typeOk === false) { why.push(`el da\u00f1o recibido es ${typeWord(options.incomingType!)} (solo ${types.map(typeWord).join(' / ')})`); continue; }
+        if (champOk === false) { why.push(`${nameOf(fromId!)} no es un campe\u00f3n`); continue; }
+        if ((typeOk === undefined || champOk === undefined) && !inCd) {
+          if (asked === undefined) {
+            const need = [typeOk === undefined ? `da\u00f1o ${types.map(typeWord).join(' / ')}` : '', champOk === undefined ? 'de un campe\u00f3n' : ''].filter(Boolean).join(' ');
+            asked = await askCombatYesNo({
+              title: `${effect.name}: \u00bfel da\u00f1o que ha recibido ${bearerName} era ${need}?`,
+              body: 'El golpe no dice su tipo o qui\u00e9n lo hace (da\u00f1o a mano). S\u00ed = se aplica; No = ni salta ni gasta el CD.',
+              yesLabel: 'S\u00ed',
+              noLabel: 'No',
+            });
+            result.log.push(`${effect.name} (${effect.item}): \u00bfda\u00f1o ${need}? ${asked ? 'S\u00ed' : 'No'}`);
+          }
+          if (!asked) { why.push('no era el da\u00f1o pedido'); continue; }
+        }
+        kept.push(entry);
+      }
+      if (kept.length === 0) {
+        result.log.push(`${effect.name} (${effect.item}): ${why[0] ?? 'no vale este da\u00f1o'} \u2192 no se aplica (sin gastar CD)`);
+        continue;
+      }
+      own = kept;
+    }
+    // \u00abAlterna\u00bb (Yuxtaposici\u00f3n): reglas A / B; este disparo solo las del grupo que toca (marca alt:<efecto> en el portador) y pasa al otro.
+    if (own.some(({ rule }) => rule.alternate)) {
+      const altSource = `${ALT_PREFIX}${effect.base}`;
+      const had = marker(bonuses, altSource);
+      const group: 'a' | 'b' = (had?.amount ?? 0) === 1 ? 'b' : 'a';
+      const other: 'a' | 'b' = group === 'a' ? 'b' : 'a';
+      own = own.filter(({ rule }) => !rule.alternate || rule.alternate === group);
+      bonuses = [...bonuses.filter(bonus => bonus.source !== altSource), { id: had?.id ?? newBonusId(), stat: 'buff', amount: other === 'b' ? 1 : 0, source: altSource, label: effect.name.slice(0, 80) }];
+      result.changed = true;
+      const now = alternateGroupName(config.rules, group);
+      const next = alternateGroupName(config.rules, other);
+      result.chips.push({ kind: 'buff', text: `${effect.name}: ${now}`, title: `Siguiente golpe: ${next}` });
+      result.log.push(`${effect.name} (${effect.item}): golpe de ${now} (el siguiente: ${next})`);
+      if (own.length === 0) continue;
     }
     const hasAfterAbility = rules.some(({ rule }) => isArmTrigger(rule.trigger));
     const deferCd = own.some(({ rule }) => rule.cooldownOnProc || rule.triggerAtMax || rule.everyN) || !!config.hitsRequired;
@@ -1650,7 +1956,7 @@ export async function fireEffectRules(options: {
   for (let i = 0; i < Math.min(extraHits, 3); i += 1) {
     result.log.push(`— efectos de impacto, repetición ${i + 2} —`);
     for (const effect of effects) {
-      const own = effect.config.rules.map((rule, index) => ({ rule, index })).filter(({ rule }) => rule.trigger === 'on-hit' && rule.kind !== 'extra-on-hit' && rangeOk(rule, ctx));
+      const own = effect.config.rules.map((rule, index) => ({ rule, index })).filter(({ rule }) => rule.trigger === 'on-hit' && !rule.alternate && rule.kind !== 'extra-on-hit' && rangeOk(rule, ctx));
       if (own.length) await applyRules(effect, own);
     }
   }
@@ -1680,6 +1986,46 @@ export function chargeStatus(effects: ActiveNamedEffect[], bonuses: CombatBonus[
   });
 }
 
+/** Marca del grupo que toca en las reglas \u00abAlterna\u00bb (bonus buff en el portador; amount 1 = toca B). */
+export const ALT_PREFIX = 'alt:';
+const alternateGroupName = (rules: EffectRule[], group: 'a' | 'b'): string =>
+  rules.find(rule => rule.alternate === group && rule.alternateName)?.alternateName ?? (group === 'a' ? 'A' : 'B');
+
+/** Efectos con reglas \u00abAlterna\u00bb: qu\u00e9 golpe toca en el siguiente disparo (chip en la ficha del combate). */
+export function alternateStatus(effects: ActiveNamedEffect[], bonuses: CombatBonus[] | undefined): { id: string; text: string; title: string }[] {
+  const out: { id: string; text: string; title: string }[] = [];
+  const seen = new Set<string>();
+  for (const effect of effects) {
+    if (seen.has(effect.base) || !effect.config.rules.some(rule => rule.alternate)) continue;
+    seen.add(effect.base);
+    const next = (marker(bonuses ?? [], `${ALT_PREFIX}${effect.base}`)?.amount ?? 0) === 1 ? 'b' : 'a';
+    out.push({ id: effect.id, text: `${effect.name} \u00b7 Siguiente: ${alternateGroupName(effect.config.rules, next)}`, title: `Alterna ${alternateGroupName(effect.config.rules, 'a')} / ${alternateGroupName(effect.config.rules, 'b')} en cada golpe que cuenta` });
+  }
+  return out;
+}
+
+/** Efectos con la condici\u00f3n \u00abFuera de combate con campeones enemigos\u00bb: activo / inactivo (chip en la ficha del combate). */
+export function outOfCombatStatus(effects: ActiveNamedEffect[], ctx: EffectContext): { id: string; text: string; title: string; active: boolean }[] {
+  const out: { id: string; text: string; title: string; active: boolean }[] = [];
+  const seen = new Set<string>();
+  const since = ctx.outOfCombatTurns ?? Infinity;
+  for (const effect of effects) {
+    if (seen.has(effect.base)) continue;
+    const need = Math.max(0, ...effect.config.rules.filter(rule => rule.outOfCombatTurns && rangeOk(rule, ctx)).map(rule => rule.outOfCombatTurns as number));
+    if (!need) continue;
+    seen.add(effect.base);
+    const active = since >= need;
+    const left = need - since;
+    out.push({
+      id: effect.id,
+      active,
+      text: active ? `${effect.name} activo` : `${effect.name} inactivo \u00b7 falta${left === 1 ? '' : 'n'} ${left} t.`,
+      title: `${since === Infinity ? 'Sin combate con campeones enemigos en este combate' : `\u00daltimo combate con campeones enemigos hace ${since} t.`} (hacen falta ${need} t. fuera de combate)`,
+    });
+  }
+  return out;
+}
+
 /** Texto de los marcadores en la lista de bonus. */
 export function markerText(bonus: CombatBonus): string | null {
   if (bonus.stat === 'armed') return `${bonus.label ?? 'Efecto'} armado${typeof bonus.turns === 'number' ? ` · ${bonus.turns} t.` : ''}`;
@@ -1692,6 +2038,84 @@ export function markerText(bonus: CombatBonus): string | null {
   if (bonus.stat === 'buff' && bonus.source?.startsWith('innate:')) return `Escudo automático ${bonus.label ?? ''} ${bonus.amount}`;
   if (bonus.stat === 'buff' && bonus.source?.startsWith('innatecd:')) return `CD escudo ${bonus.label ?? ''} ${Math.round(bonus.amount * 100) / 100} t.`;
   if (bonus.stat === 'buff' && bonus.source?.startsWith('pending:')) return `Cura pendiente ${bonus.label ?? ''} ${bonus.amount}${typeof bonus.turns === 'number' ? ` · ${bonus.turns} t.` : ''}`;
+  if (isBurn(bonus)) return burnText(bonus);
   if (bonus.stat === 'buff') return `${bonus.label ?? 'Habilidad'} activa${typeof bonus.turns === 'number' ? ` · ${bonus.turns} t.` : ''}`;
   return null;
 }
+
+/**
+ * \u00abSiguiente AA cr\u00edtico\u00bb (Golpe de escudo de luz): mayor % del da\u00f1o cr\u00edtico total de las reglas listas contra `target`
+ * (\u00abAl aplicar efecto de impacto\u00bb / \u00abAl atacar\u00bb; solo campeones si la regla lo pide; sin CD del efecto, o sin la marca de CD por objetivo).
+ */
+/** Cargas de \u00abSiguiente AA cr\u00edtico\u00bb armadas por otro disparador (Bombardeo inicial: Al usar la R \u2192 3 AA). */
+export const CRIT_CHARGE_PREFIX = 'critcharge:';
+
+export type ForcedCrit = {
+  /** % del da\u00f1o cr\u00edtico total con el que critea. */
+  pct: number;
+  name: string;
+  /** El AA ya era cr\u00edtico (marcado a mano) y la regla tiene \u00abSi ya era cr\u00edtico\u00bb. */
+  alreadyCrit?: boolean;
+  /** Si ya era cr\u00edtico: % del da\u00f1o del AA como verdadero. */
+  truePct?: number;
+  /** Carga que gasta este AA (y las que quedan antes de gastarla). */
+  chargeSource?: string;
+  charges?: number;
+};
+
+/**
+ * \u00abSiguiente AA cr\u00edtico\u00bb del atacante para este AA f\u00edsico. alreadyCrit = el cr\u00edtico ya estaba marcado: solo valen las reglas con
+ * \u00abSi ya era cr\u00edtico\u00bb (con su %). Disparador AA (Golpe de escudo de luz): con el CD del efecto. Otro disparador (Bombardeo inicial):
+ * hace falta una carga armada (critcharge:<efecto>), sin mirar el CD (ya se puso al armarla).
+ */
+export function forcedCritFor(participant: CombatParticipant, level: number, data: NamedEffectData, target: CombatParticipant, alreadyCrit = false): ForcedCrit | null {
+  const base = participantContext(participant, level, combatExtraLines(participant, level, data));
+  if (!base) return null;
+  const champion = target.kind === 'champion' || target.kind === 'player';
+  let best: ForcedCrit | null = null;
+  for (const effect of bearerEffects(base, data)) {
+    const config = withLevelCooldown(effect.config, base.ctx.level);
+    for (const rule of config.rules) {
+      if (rule.kind !== 'crit-strike') continue;
+      const pct = alreadyCrit ? (rule.critIfCritPct ?? 0) : (rule.critDamagePct ?? 0);
+      if (!(pct > 0)) continue;
+      if (rule.championTargetsOnly && !champion) continue;
+      if (!rangeOk(rule, base.ctx)) continue;
+      const charged = rule.trigger !== 'on-hit' && rule.trigger !== 'on-attack';
+      let chargeSource: string | undefined;
+      let charges: number | undefined;
+      if (charged) {
+        const source = `${CRIT_CHARGE_PREFIX}${effect.base}`;
+        const held = marker(participant.bonuses ?? [], source);
+        if (!held || !(held.amount > 0) || (typeof held.turns === 'number' && held.turns <= 0)) continue;
+        chargeSource = source;
+        charges = held.amount;
+      } else if (config.cooldown) {
+        if (config.perTargetCooldown) { if (marker(target.bonuses ?? [], perTargetCdSource(effect.base, participant.id))) continue; }
+        else if (cooldownLeft(participant.bonuses, effect.base) > 0) continue;
+      }
+      if (!best || pct > best.pct) {
+        best = { pct, name: effect.name, ...(alreadyCrit ? { alreadyCrit: true } : {}), ...(alreadyCrit && rule.critIfCritTruePct ? { truePct: rule.critIfCritTruePct } : {}), ...(chargeSource ? { chargeSource, charges } : {}) };
+      }
+    }
+  }
+  return best;
+}
+
+/** Gasta una carga de \u00abSiguiente AA cr\u00edtico\u00bb (la quita al llegar a 0). */
+export function spendCritCharge(bonuses: CombatBonus[], source: string, name: string): { bonuses: CombatBonus[]; left: number; log: string } {
+  const held = bonuses.find(bonus => bonus.source === source);
+  if (!held) return { bonuses, left: 0, log: `${name}: sin cargas de AA cr\u00edtico` };
+  const left = Math.max(0, held.amount - 1);
+  const next = left > 0
+    ? bonuses.map(bonus => (bonus.source === source ? { ...bonus, amount: left, label: `${name} (${left} AA cr\u00edt.)`.slice(0, 80) } : bonus))
+    : bonuses.filter(bonus => bonus.source !== source);
+  return { bonuses: next, left, log: `${name}: se gasta una carga de AA cr\u00edtico \u2192 quedan ${left}` };
+}
+
+export const COST_AMP_PREFIX = 'costamp:';
+/** \u00abCoste de habilidades +X%\u00bb activos del portador (marcas costamp:<efecto>; se suman). */
+export const abilityCostAmpPct = (bonuses: CombatBonus[] | undefined): number =>
+  (bonuses ?? [])
+    .filter(bonus => (bonus.source ?? '').startsWith(COST_AMP_PREFIX) && (bonus.turns === undefined || bonus.turns > 0))
+    .reduce((sum, bonus) => sum + (Number(bonus.amount) || 0), 0);

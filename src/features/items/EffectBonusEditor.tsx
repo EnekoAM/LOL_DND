@@ -123,9 +123,18 @@ const H = {
   trigger: 'Qu\u00e9 tiene que pasar en combate para que la regla se aplique.',
   range: 'Cuerpo a cuerpo = rango de ataque total 1 o menos (el 0 cuenta); a distancia = m\u00e1s de 1.',
   rangedPct: 'A distancia, el valor de la regla es este % del de cuerpo a cuerpo (p. ej. 75).',
-  hpBelow: 'La regla se activa cuando la vida del portador baja de este %.',
+  hpBelow: 'La regla se activa cuando la vida del portador baja de este %. En \u00abSiempre\u00bb: solo vale mientras su vida est\u00e9 por debajo (justo en el % no).',
+  takenTypes: 'Al recibir da\u00f1o / un AA: solo salta si el da\u00f1o recibido es de estos tipos (ninguno = cualquiera). Si el golpe no dice su tipo (da\u00f1o a mano), se pregunta. Si no vale, ni salta ni gasta el CD.',
+  takenChampions: 'Al recibir da\u00f1o / un AA: solo salta si quien hace el da\u00f1o es un campe\u00f3n (player o campe\u00f3n). Si no se sabe quien (da\u00f1o a mano), se pregunta.',
+  hpAbove: 'Solo en \u00abSiempre\u00bb: la regla vale mientras la vida del portador est\u00e9 por encima de este % (justo en el % no). Se mira con la vida del momento.',
   kind: 'Qu\u00e9 hace la regla cuando se aplica.',
   appliesTo: 'A qui\u00e9n le llega el efecto de la regla.',
+  critDamagePct: 'El siguiente AA del portador (b\u00e1sico f\u00edsico) critea solo, aunque no saque cr\u00edtico, con este % del da\u00f1o cr\u00edtico total: da\u00f1o \u00d7 (1 + X% \u00d7 (DA\u00d1O CR\u00cdT \u2212 1)). Con DA\u00d1O CR\u00cdT 1,5 y 80% \u2192 \u00d7 1,4; con Filo infinito (1,9) \u2192 \u00d7 1,72. Si el jugador marca cr\u00edtico, cuenta el cr\u00edtico normal (m\u00e1s alto). Con CD por objetivo, solo si ese objetivo no tiene la marca. Pon el disparo en \u00abAl aplicar efecto de impacto\u00bb y, si es solo contra campeones, \u00abSolo si el objetivo es un campe\u00f3n\u00bb.',
+  critCharges: 'Con un disparador que no es el AA (p. ej. Al usar la R): los siguientes N AA critean (cargas). Duran los turnos de la regla / del efecto; cada AA f\u00edsico gasta una. Bombardeo inicial: 3 AA en 4 t.',
+  critIfCritPct: 'Si el AA ya era cr\u00edtico (cr\u00edtico marcado a mano), critea con este % del da\u00f1o cr\u00edtico total en vez del normal. Bombardeo inicial: 100.',
+  critIfCritTruePct: 'Si el AA ya era cr\u00edtico: adem\u00e1s, este % del da\u00f1o del AA (antes de mitigar) como da\u00f1o verdadero. Bombardeo inicial: 15.',
+  overheal: 'Si la cura pasa de la vida m\u00e1xima, lo que sobra se da como vida temporal (caduca sola) durante estos turnos. Del LoL: segundos \u00f7 2 (Golpe de escudo de luz: 8 s \u2192 4). Vac\u00edo = se pierde.',
+  pickTargets: 'Curaci\u00f3n / escudo en \u00e1rea: cuando salta, en combate se abre una ventana con los de su bando vivos (casillas) y se eligen los que alcanza. El portador sale en la lista pero NO va marcado: puede quedar fuera. \u00abNinguno\u00bb, Escape o cerrar = no se aplica a nadie (el CD se gasta igual). Con esto, \u00abRecibe el efecto\u00bb no se usa.',
   valueMode: 'Fijo: un n\u00famero. Por nivel: un valor para cada nivel del 1 al 20. Dados: se tiran al aplicar.',
   perLevel: 'Hasta 20 valores separados por \u00ab/\u00bb, del nivel 1 al 20.',
   levelFrom: 'El valor por nivel sale del nivel de cada objetivo, no del portador (Medall\u00f3n, Redenci\u00f3n).',
@@ -158,6 +167,10 @@ const H = {
   unseen: 'Turnos sin ser visto para armar el siguiente AA.',
   armed: 'Despu\u00e9s de ser visto, el AA armado dura estos turnos.',
   amp: 'Quien tenga este estado recibe este % m\u00e1s de da\u00f1o.',
+  ampBonusHp: 'Amplifica el da\u00f1o seg\u00fan la vida adicional del OBJETIVO (vida m\u00e1x. menos la base de su rol / nivel, como est\u00e1 en la app): +1% por cada X, hacia abajo. Recuerdos de lord Dominik: X = 2 (100 de vida del LoL = 2), m\u00e1x. 15%. Con esto no hace falta el valor fijo.',
+  outOfCombat: 'Condici\u00f3n: la regla solo vale si el portador lleva al menos X turnos suyos sin combatir con campeones enemigos (campeones / players del otro bando; NPC, monstruos y personalizados no cuentan). Cuenta como combate: hacerle o recibir de \u00e9l da\u00f1o, o aplicarle o recibir de \u00e9l un control. Los turnos se cuentan al empezar cada turno del portador, como las duraciones: con X = 2, si combate en su turno vuelve a valer al empezar su segundo turno despu\u00e9s. Al empezar el combate cuenta como fuera de combate. Del LoL: segundos \u00f7 2 hacia arriba (Haunt: 3 s \u2192 2). Vac\u00edo = sin condici\u00f3n.',
+  alternate: 'Alterna (Yuxtaposici\u00f3n): las reglas de este efecto con grupo A y B se turnan. Cada disparo que cuenta (p. ej. AA contra un campe\u00f3n con \u00abSolo si el objetivo es un campe\u00f3n\u00bb) aplica solo las del grupo que toca y pasa al otro: A, B, A... Las reglas sin grupo se aplican siempre. Lo que toca se guarda en el combate (chip \u00abSiguiente: ...\u00bb en la ficha) y vuelve a A al empezar un combate.',
+  ampSource: 'Amplifica el da\u00f1o: qu\u00e9 da\u00f1o del portador cuenta. \u00abHabilidades\u00bb = solo el da\u00f1o de sus habilidades (no AA ni da\u00f1o de objetos); \u00abAtaques b\u00e1sicos\u00bb = solo AA. Con un \u00abCu\u00e1ndo\u00bb que no sea \u00abSiempre\u00bb, cada disparo suma una carga (hasta \u00abM\u00e1ximo de acumulaciones\u00bb, dura \u00abDura\u00bb y se renueva con cada carga) y el % es por carga; el golpe que gana la carga no la usa.',
   damageTypes: 'Amplifica el daño: solo el daño de estos tipos que haga el portador (ninguno marcado = todos). El valor fijo es el % extra (20 = × 1,2). Con «Solo si el objetivo tiene menos de (% vida)» se mira su vida antes del golpe.',
   crit: 'Si marcas cr\u00edtico, el da\u00f1o extra del cr\u00edtico va a este % de potencia.',
   note: 'Texto libre que sale en el registro de combate. No cambia ning\u00fan c\u00e1lculo.',
@@ -166,6 +179,7 @@ const H = {
   cdLevel: 'Un CD distinto para cada tramo de nivel del portador: 1-5, 6-10, 11-15 y 16-20.',
   cdStart: 'Cu\u00e1ndo empieza a contar el enfriamiento.',
   perTarget: 'El CD se pone en el objetivo golpeado: cada objetivo tiene el suyo.',
+  cdOnCrit: 'Si el AA es cr\u00edtico, el CD baja estos turnos EN LUGAR de los de \u00abCada AA reduce el CD\u00bb (no se suman). R\u00e1faga: 0.5 normal, 1 con cr\u00edtico. Admite decimales.',
   cdOnAttack: 'Cada auto-ataque (AA) del portador baja el CD que le queda a este efecto en estos turnos (admite decimales: 0.5 = medio turno). Al llegar a 0 vuelve a estar disponible. En pantalla se redondea hacia arriba.',
   duration: 'Turnos que dura el efecto. Las reglas usan esta duraci\u00f3n salvo que tengan una propia.',
   once: 'Tras aplicarse no vuelve a dispararse en este combate (Medall\u00f3n, Sterak, Zhonya...).',
@@ -264,8 +278,37 @@ const RuleCard = ({ rule, index, config, onChange, onRemove, onMoveUp, onMoveDow
             {show('championTakedownOnly') && <Check label={'Solo derribos de campeones'} help={H.championTakedownOnly} checked={!!rule.championTakedownOnly} onChange={checked => set({ championTakedownOnly: checked || undefined })} />}
             {show('ccImmobilizeOnly') && <Check label={'Solo inmovilizaciones (no ralentizar / silenciar)'} help={H.ccImmobilizeOnly} checked={!!rule.ccImmobilizeOnly} onChange={checked => set({ ccImmobilizeOnly: checked || undefined })} />}
             {show('ccSlowIfMelee') && (rule.ccImmobilizeOnly || rule.ccSlowIfMelee) && <Check label={'...o ralentizar si el portador es cuerpo a cuerpo'} help={H.ccSlowIfMelee} checked={!!rule.ccSlowIfMelee} onChange={checked => set({ ccSlowIfMelee: checked || undefined })} />}
+            {show('takenDamageTypes') && (
+              <Field label={'Solo da\u00f1o recibido de (ninguno = cualquiera)'} help={H.takenTypes} wide>
+                <span className="bx-checks">
+                  {DAMAGE_TYPES.map(type => (
+                    <label key={type.id}>
+                      <input type="checkbox" checked={!!rule.takenDamageTypes?.includes(type.id)} onChange={e => { const list = (rule.takenDamageTypes ?? []).filter(entry => entry !== type.id); const next = e.target.checked ? [...list, type.id] : list; set({ takenDamageTypes: next.length ? next : undefined }); }} />
+                      {` ${type.label}`}
+                    </label>
+                  ))}
+                </span>
+              </Field>
+            )}
+            {show('takenFromChampionsOnly') && <Check label={'Solo da\u00f1o recibido de campeones'} help={H.takenChampions} checked={!!rule.takenFromChampionsOnly} onChange={checked => set({ takenFromChampionsOnly: checked || undefined })} />}
             {show('championTargetsOnly') && <Check label={'Solo si el objetivo es un campe\u00f3n'} help={H.championTargetsOnly} checked={!!rule.championTargetsOnly} onChange={checked => set({ championTargetsOnly: checked || undefined })} />}
+            {show('alternate') && (
+              <Field label={'Alterna (golpe A / B)'} help={H.alternate}>
+                <select value={rule.alternate ?? ''} onChange={e => set({ alternate: (e.target.value || undefined) as EffectRule['alternate'], ...(e.target.value ? {} : { alternateName: undefined }) })}>
+                  <option value="">{'No alterna'}</option>
+                  <option value="a">{'Grupo A (primer golpe)'}</option>
+                  <option value="b">{'Grupo B (segundo golpe)'}</option>
+                </select>
+              </Field>
+            )}
+            {show('alternateName') && rule.alternate && (
+              <Field label={'Nombre del golpe'} help={H.alternate}>
+                <input type="text" maxLength={20} placeholder={rule.alternate === 'a' ? 'Luz' : 'Oscuridad'} value={rule.alternateName ?? ''} onChange={e => set({ alternateName: e.target.value || undefined })} />
+              </Field>
+            )}
             {show('hpBelowPct') && <NumberField label={'Vida del portador por debajo de (%)'} help={H.hpBelow} value={rule.hpBelowPct} onChange={hpBelowPct => set({ hpBelowPct })} placeholder="30" />}
+            {show('hpAbovePct') && <NumberField label={'Vida del portador por encima de (%)'} help={H.hpAbove} value={rule.hpAbovePct} onChange={hpAbovePct => set({ hpAbovePct })} placeholder="50" />}
+            {show('outOfCombatTurns') && <NumberField label={'Fuera de combate con campeones enemigos durante X turnos'} help={H.outOfCombat} step="1" placeholder="2" value={rule.outOfCombatTurns} onChange={outOfCombatTurns => set({ outOfCombatTurns: outOfCombatTurns && outOfCombatTurns >= 1 ? Math.min(99, Math.round(outOfCombatTurns)) : undefined })} />}
             <Field label={'Cuerpo a cuerpo / distancia'} help={H.range}>
               <select value={range} onChange={e => onChange(withRangeMode(rule, e.target.value as RangeMode))}>
                 {RANGE_MODES.map(mode => <option key={mode.id} value={mode.id}>{mode.label}</option>)}
@@ -288,13 +331,14 @@ const RuleCard = ({ rule, index, config, onChange, onRemove, onMoveUp, onMoveDow
                 <select value={rule.stat ?? ''} onChange={e => set({ stat: e.target.value || undefined })}>
                   <option value="">{'Elige\u2026'}</option>
                   {STAT_COLUMNS.map(column => <option key={column.key} value={column.key}>{column.title}</option>)}
+                  <option value="adaptiveForce">{'Fuerza adaptativa (LoL: 0,6 AD o 1 AP por punto; solo \u00abSiempre\u00bb)'}</option>
                 </select>
               </Field>
             )}
             {show('damageType') && (
               <Field label={'Tipo de da\u00f1o'}>
-                <select value={rule.damageType ?? 'physical'} onChange={e => set({ damageType: (e.target.value || undefined) as EffectRule['damageType'] })}>
-                  {rule.kind !== 'damage' && <option value="">{'(quitar: no se usa con este tipo)'}</option>}
+                <select value={rule.damageType ?? (rule.kind === 'burn' ? 'magic' : 'physical')} onChange={e => set({ damageType: (e.target.value || undefined) as EffectRule['damageType'] })}>
+                  {rule.kind !== 'damage' && rule.kind !== 'burn' && <option value="">{'(quitar: no se usa con este tipo)'}</option>}
                   {DAMAGE_TYPES.map(type => <option key={type.id} value={type.id}>{type.label}</option>)}
                 </select>
               </Field>
@@ -308,9 +352,10 @@ const RuleCard = ({ rule, index, config, onChange, onRemove, onMoveUp, onMoveDow
             {show('count') && <NumberField label={'Veces extra'} step="1" value={rule.count} onChange={count => set({ count })} />}
             {show('vs') && (
               <Field label={'Reduce el da\u00f1o de'}>
-                <select value={rule.vs ?? 'all'} onChange={e => set({ vs: e.target.value === 'aa' ? 'aa' : 'all' })}>
+                <select value={rule.vs ?? 'all'} onChange={e => set({ vs: e.target.value === 'aa' ? 'aa' : e.target.value === 'crit' ? 'crit' : 'all' })}>
                   <option value="all">{'Todo'}</option>
                   <option value="aa">{'Solo auto-ataques'}</option>
+                  <option value="crit">{'Solo golpes cr\u00edticos recibidos (el golpe entero)'}</option>
                 </select>
               </Field>
             )}
@@ -341,6 +386,11 @@ const RuleCard = ({ rule, index, config, onChange, onRemove, onMoveUp, onMoveDow
             {show('healOverTurns') && rule.healOverTurns != null && (
               <NumberField label={'Tramos (1 ahora + 1 al empezar cada turno)'} help={H.hot} step="1" value={rule.healOverTurns} onChange={healOverTurns => set({ healOverTurns })} />
             )}
+            {show('critDamagePct') && <NumberField label={'Da\u00f1o cr\u00edtico total (%)'} help={H.critDamagePct} step="1" placeholder="80" value={rule.critDamagePct} onChange={critDamagePct => set({ critDamagePct: critDamagePct && critDamagePct > 0 ? Math.min(500, critDamagePct) : undefined })} />}
+            {show('critCharges') && <NumberField label={'AA cr\u00edticos (cargas)'} help={H.critCharges} step="1" placeholder="3" value={rule.critCharges} onChange={critCharges => set({ critCharges: critCharges && critCharges >= 1 ? Math.min(20, Math.floor(critCharges)) : undefined })} />}
+            {show('critIfCritPct') && <NumberField label={'Si ya era cr\u00edtico: da\u00f1o cr\u00edtico total (%)'} help={H.critIfCritPct} step="1" placeholder="100" value={rule.critIfCritPct} onChange={critIfCritPct => set({ critIfCritPct: critIfCritPct && critIfCritPct > 0 ? Math.min(500, critIfCritPct) : undefined })} />}
+            {show('critIfCritTruePct') && <NumberField label={'Si ya era cr\u00edtico: % del da\u00f1o como verdadero'} help={H.critIfCritTruePct} placeholder="15" value={rule.critIfCritTruePct} onChange={critIfCritTruePct => set({ critIfCritTruePct: critIfCritTruePct && critIfCritTruePct > 0 ? Math.min(1000, critIfCritTruePct) : undefined })} />}
+            {show('overhealTempHpTurns') && <NumberField label={'Lo que sobra de la cura \u2192 vida temporal (turnos)'} help={H.overheal} step="1" placeholder="4" value={rule.overhealTempHpTurns} onChange={overhealTempHpTurns => set({ overhealTempHpTurns: overhealTempHpTurns && overhealTempHpTurns >= 1 ? Math.min(99, Math.round(overhealTempHpTurns)) : undefined })} />}
             {show('halfAfterTurns') && <NumberField label={'El escudo baja a la mitad tras (turnos)'} help={H.half} step="1" value={rule.halfAfterTurns} onChange={halfAfterTurns => set({ halfAfterTurns })} />}
             {show('targetHpBelowPct') && <NumberField label={'Solo si el objetivo tiene menos de (% vida)'} help={H.targetHp} value={rule.targetHpBelowPct} onChange={targetHpBelowPct => set({ targetHpBelowPct })} />}
         {show('damageTypes') && (
@@ -355,6 +405,17 @@ const RuleCard = ({ rule, index, config, onChange, onRemove, onMoveUp, onMoveDow
             </span>
           </Field>
         )}
+        {show('ampSource') && (
+          <Field label={'Solo da\u00f1o de'} help={H.ampSource}>
+            <select value={rule.ampSource ?? ''} onChange={e => set({ ampSource: e.target.value === 'ability' || e.target.value === 'attack' ? e.target.value : undefined })}>
+              <option value="">{'Todo'}</option>
+              <option value="ability">{'Habilidades'}</option>
+              <option value="attack">{'Ataques b\u00e1sicos'}</option>
+            </select>
+          </Field>
+        )}
+        {show('ampPerTargetBonusHp') && <NumberField label={'+1% cada X de vida adicional del objetivo'} help={H.ampBonusHp} placeholder="2" value={rule.ampPerTargetBonusHp} onChange={ampPerTargetBonusHp => set({ ampPerTargetBonusHp: ampPerTargetBonusHp && ampPerTargetBonusHp > 0 ? ampPerTargetBonusHp : undefined })} />}
+        {show('ampMaxPct') && (rule.ampPerTargetBonusHp != null || rule.ampMaxPct != null) && <NumberField label={'M\u00e1ximo (%)'} help={H.ampBonusHp} placeholder="15" value={rule.ampMaxPct} onChange={ampMaxPct => set({ ampMaxPct: ampMaxPct && ampMaxPct > 0 ? ampMaxPct : undefined })} />}
             {show('lifeSteal') && <Check label={'Aplica robo de vida'} help={'Cura al portador el da\u00f1o hecho por su robo de vida % (Hidra voraz).'} checked={!!rule.lifeSteal} onChange={checked => set({ lifeSteal: checked || undefined })} />}
             {show('pulseEachTurn') && <Check label={'Se repite cada turno (zona)'} help={'El da\u00f1o se repite cada turno del portador mientras duren las marcas.'} checked={!!rule.pulseEachTurn} onChange={checked => set({ pulseEachTurn: checked || undefined })} />}
             {show('spellShield') && <Check label={'Es un escudo de hechizos'} help={'Bloquea la siguiente habilidad enemiga y se rompe.'} checked={!!rule.spellShield} onChange={checked => set({ spellShield: checked || undefined })} />}
@@ -377,6 +438,7 @@ const RuleCard = ({ rule, index, config, onChange, onRemove, onMoveUp, onMoveDow
                 </select>
               </Field>
             ) : <span className="bx-fixed">{options[0]?.label ?? 'Portador'}</span>}
+            {show('pickTargets') && <Check label={'Elegir objetivos al aplicar (\u00e1rea)'} help={H.pickTargets} checked={!!rule.pickTargets} onChange={checked => set({ pickTargets: checked || undefined })} />}
           </div>
         </fieldset>
 
@@ -427,6 +489,7 @@ const RuleCard = ({ rule, index, config, onChange, onRemove, onMoveUp, onMoveDow
                 </Field>
               )}
               {valueMode === 'dice' && <NumberField label={'Suma fija (opcional)'} help={H.diceFlat} value={rule.flat} onChange={flat => set({ flat })} />}
+              {show('selfMissingHpScale') && <Check label={'Escala con tu vida faltante (0 \u2192 valor entero)'} help={'El valor de la regla \u00d7 la vida que le falta al portador, lineal: vida llena = 0, a mitad = la mitad, a 0 de vida = el valor entero. Retribuci\u00f3n: 10% del AD total (LoL) as\u00ed llega de 0% a 10%.'} checked={!!rule.selfMissingHpScale} onChange={checked => set({ selfMissingHpScale: checked || undefined })} />}
               {show('missingHpScalePct') && <NumberField label={'Hasta +% seg\u00fan la vida que le falta al objetivo'} help={H.missingHp} value={rule.missingHpScalePct} onChange={missingHpScalePct => set({ missingHpScalePct })} />}
             </div>
             <div className="bx-ratios">
@@ -436,11 +499,12 @@ const RuleCard = ({ rule, index, config, onChange, onRemove, onMoveUp, onMoveDow
                   <input type="number" step="any" value={ratio.pct} aria-label={'Porcentaje'} onChange={e => set({ ratios: ratios.map((r, j) => (j === i ? { ...r, pct: numberOrUndefined(e.target.value) ?? 0 } : r)) })} />
                   <span>{'% de'}</span>
                   <select value={ratio.stat} onChange={e => set({ ratios: ratios.map((r, j) => (j === i ? { ...r, stat: e.target.value as typeof r.stat } : r)) })}>
-                    {SCALING_STATS.map(stat => <option key={stat.id} value={stat.id}>{stat.label}</option>)}
+                    {SCALING_STATS.map(stat => <option key={stat.id} value={stat.id} title={stat.id === 'moveSpeedLol' ? '335 con SPE 6, +25 por punto (SPE 8 = 385)' : stat.id === 'adLol' ? 'AD total en n\u00fameros del LoL (antes de pasar a dados), sin las reglas \u00abSiempre\u00bb' : stat.id === 'bonusAtkSpePct' ? 'ATK spe % de \u00edtems y bonus del combate (50 = 50%)' : stat.id === 'atkSpePct' ? 'ATK spe % total de la ficha (50 = 50%); no son los ataques por turno' : undefined}>{stat.label}</option>)}
                   </select>
                   <button type="button" className="bx-remove" title="Quitar escalado" onClick={() => set({ ratios: ratios.filter((_, j) => j !== i) })}>Quitar</button>
                 </span>
               ))}
+              {ratios.some(r => r.stat === 'moveSpeedLol') && <small className="bx-hint">{'Velocidad de movimiento total (LoL): no es la SPE de la app sino la del LoL = 335 con SPE 6, +25 por cada punto de SPE total (rol + nivel + \u00edtems; SPE 8 = 385). Ej.: 5% con SPE 8 = 19,25.'}</small>}
               {ratios.some(r => r.stat === 'dealtDamage') && <small className="bx-hint">{'Da\u00f1o infligido: solo con disparadores que hacen da\u00f1o ("Al infligir da\u00f1o" o "Al infligir da\u00f1o f\u00edsico / m\u00e1gico / verdadero"); en el resto suma 0. Es el da\u00f1o final, tras armadura / RM y escudos del objetivo.'}</small>}
               {ratios.some(r => r.stat === 'enemiesHit') && <small className="bx-hint">{'Enemigos golpeados: multiplica el resto del valor (fijo + otros escalados) por los enemigos distintos golpeados en esa activación × este % (100% = × N). Si no hay más valor, el número es lo que da cada enemigo (35 = +35 por enemigo). Sin objetivos marcados = 0.'}</small>}
 {ratios.length < 6 && <button type="button" className="bx-btn" title={H.ratio} onClick={() => set({ ratios: [...ratios, { stat: 'ap', pct: 0 }] })}>+ escalado</button>}
@@ -604,6 +668,7 @@ const EffectBonusEditor = ({ id, own, inherited, canEdit, onSave }: Props) => {
             </Field>
             <Check label={'Por objetivo'} help={H.perTarget} checked={!!draft.perTargetCooldown} onChange={checked => setConfig({ perTargetCooldown: checked || undefined })} />
             <NumberField label={'Cada AA reduce el CD (turnos)'} help={H.cdOnAttack} step="0.1" value={draft.cooldownReducedOnAttack} onChange={value => setConfig({ cooldownReducedOnAttack: value && value > 0 ? value : undefined })} />
+            <NumberField label={'Si es cr\u00edtico, reduce (turnos)'} help={H.cdOnCrit} step="0.1" value={draft.cooldownReducedOnCrit} onChange={value => setConfig({ cooldownReducedOnCrit: value && value > 0 ? value : undefined })} />
           </div>
         </div>
         <div className="bx-group">

@@ -11,6 +11,7 @@ import { critNeeded, effectiveResist, hitNeeded } from './combatMitigation';
 import { fmt } from './combatResult';
 import { combatExtraLines, participantContext } from './effectRules';
 import { foldText } from './combatHelpers';
+import { itemStatLine, type StatKey } from '../calculos/statLine';
 import { ITEM_SPELL_SHIELD_PREFIX, incomingDamageReductionPct as itemDamageReductionPct } from './itemCombatHooks';
 import './CombatHitCheck.css';
 
@@ -47,14 +48,35 @@ const parseInput = (value: string): number | null => {
 
 type SourceLine = { label: string; value: number };
 
-/** Total de una stat del participante (como en su ficha de combate) y de dónde sale. */
-function statBreakdown(participant: CombatParticipant, level: number, data: NamedEffectData, key: string): { total: number; lines: SourceLine[] } {
+const PEN_PCT_KEYS = new Set(['armorPenPct', 'magicPenPct']);
+
+/** Lo que falta para llegar a `total` combinando `parts` de forma multiplicativa (pen. %). */
+function penRest(total: number, parts: number[]): number {
+  const keep = parts.reduce((acc, value) => acc * (1 - Math.min(100, Math.max(0, value)) / 100), 1);
+  if (keep <= 0) return 0;
+  return Math.round((1 - (1 - total / 100) / keep) * 1000) / 10;
+}
+
+/** Total de una stat del participante (como en su ficha de combate) y de dónde sale. Pen. %: fuentes que se multiplican (`formula`). */
+function statBreakdown(participant: CombatParticipant, level: number, data: NamedEffectData, key: string): { total: number; lines: SourceLine[]; formula?: string } {
   const full = participantContext(participant, level, combatExtraLines(participant, level, data));
   const base = participantContext(participant, level, []);
   const total = num(full?.ctx.stats[key]);
   const baseValue = num(base?.ctx.stats[key]);
+  const pen = PEN_PCT_KEYS.has(key);
   const lines: SourceLine[] = [];
-  if (baseValue) lines.push({ label: participant.kind === 'npc' ? 'Ficha del NPC' : 'Ficha + objetos', value: baseValue });
+  if (pen) {
+    // Cada objeto es una fuente aparte (se multiplican); lo que quede de la ficha va en otra línea.
+    const itemValues: number[] = [];
+    for (const item of base?.items ?? []) {
+      const value = num(itemStatLine(item.stats)[key as StatKey]);
+      if (!value) continue;
+      itemValues.push(value);
+      lines.push({ label: item.nombre, value });
+    }
+    const sheetValue = baseValue ? penRest(baseValue, itemValues) : 0;
+    if (Math.abs(sheetValue) >= 0.15) lines.push({ label: participant.kind === 'npc' ? 'Ficha del NPC' : 'Ficha', value: sheetValue });
+  } else if (baseValue) lines.push({ label: participant.kind === 'npc' ? 'Ficha del NPC' : 'Ficha + objetos', value: baseValue });
   let combat = 0;
   for (const bonus of participant.bonuses ?? []) {
     if (bonus.stat !== key) continue;
@@ -64,9 +86,12 @@ function statBreakdown(participant: CombatParticipant, level: number, data: Name
     const turns = typeof bonus.turns === 'number' ? ` · ${bonus.turns >= 999 ? '\u221e (resto del combate)' : `${bonus.turns} t.`}` : '';
     lines.push({ label: `${bonus.label ?? bonus.source ?? 'Bonus de combate'}${turns}`, value });
   }
-  const rest = round(total - baseValue - combat);
-  if (Math.abs(rest) > 1e-6) lines.push({ label: 'Pasivas «siempre» / cargas de efectos', value: rest });
-  return { total, lines };
+  const rest = pen ? penRest(total, lines.map(line => line.value)) : round(total - baseValue - combat);
+  if (pen ? Math.abs(rest) >= 0.15 : Math.abs(rest) > 1e-6) lines.push({ label: 'Pasivas «siempre» / cargas de efectos', value: rest });
+  const formula = pen && lines.length > 1
+    ? `1 − ${lines.map(line => `(1 − ${fmt(line.value)}%)`).join(' × ')} = ${fmt(total)}%`
+    : undefined;
+  return { total, lines, formula };
 }
 
 const signedText = (value: number): string => `${value > 0 ? '+' : value < 0 ? '−' : ''}${fmt(Math.abs(value))}`;
@@ -335,6 +360,7 @@ export default function CombatHitCheck({ participants, level, effectData, onClos
               <h3>Penetración de {attacker?.name}</h3>
               <p className="combat-hit__sub">{result.kind === 'physical' ? '% pen. armadura' : '% pen. mágica'}: <b>{fmt(round(result.pct.total))}%</b></p>
               {sourceList(result.pct.lines)}
+              {result.pct.formula ? <p className="combat-hit__sub">Se multiplican (como en el LoL): {result.pct.formula}</p> : null}
               <p className="combat-hit__sub">{result.kind === 'physical' ? 'Letalidad' : 'Pen. mágica plana'}: <b>{fmt(round(result.flat.total))}</b></p>
               {sourceList(result.flat.lines)}
               <p className="combat-hit__sub">Bonus al impacto: <b>{signedText(result.hitBonus)}</b></p>

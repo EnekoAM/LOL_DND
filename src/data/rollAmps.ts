@@ -5,7 +5,7 @@ import { baseNamedEffectId, namedEffectName } from './namedEffects';
 /**
  * "% a la tirada": efectos de items que suman un % al RESULTADO de la tirada de AD o AP del portador
  * (dados del AA o de la habilidad), no a la stat total.
- * Ej.: Rabadon +30 %: tirada de AP 10 -> +3. Sangria del soberano: +1,5 % por cada 10 % completo de vida faltante (max. +15 %).
+ * Ej.: Rabadon +30 %: tirada de AP 10 -> +3.
  * Redondeo hacia arriba, como el resto de % de combate. Varios efectos se suman sobre la tirada original (no se encadenan).
  * Por ronda (perRoundAmp): +X % a TODAS las tiradas por carga; cargas = ronda - 1 hasta su maximo (ronda 1 = 0).
  *   Liandry (Sufrimiento) 2 % x3, Disfraz encantado (Locura) 2 % x3, Creagrietas (Corrupcion del Vacio) 2 % x4 + omnisuccion al maximo.
@@ -71,16 +71,7 @@ function perRoundAmp(label: string, pctPerStack: number, maxStacks: number, full
 export const ROLL_AMP_EFFECTS: Record<string, RollAmpDef> = {
   // Sombrero mortal de Rabadon: +30 % a la tirada de AP.
   'magical-opus': { stat: 'ap', label: 'Opus m\u00e1gico', amount: () => ({ pct: 30 }) },
-  // Sangria del soberano: +1,5 % a la tirada de AD por cada 10 % COMPLETO de vida faltante (hasta +15 % a 0 de vida).
-  retribution: {
-    stat: 'ad',
-    label: 'Retribuci\u00f3n',
-    amount: ({ hp }) => {
-      const missing = missingHpPct(hp);
-      const steps = Math.floor(missing / 10 + 1e-9);
-      return { pct: Math.min(15, steps * 1.5), reason: `${num(Math.floor(missing + 1e-9))}% vida faltante` };
-    },
-  },
+  // Retribuci\u00f3n (Sangr\u00eda del soberano) ya no va aqu\u00ed: es una regla \u00abSiempre\u00bb (AD seg\u00fan tu vida faltante, en el AD total).
   // Tormento de Liandry: +2 % a todas las tiradas por carga; cargas = ronda - 1 (max. 3). Ronda 1: 0 %, 2: 2 %, 3: 4 %, 4+: 6 %.
   suffering: perRoundAmp('Sufrimiento', 2, 3),
   // Disfraz encantado: +2 % por ronda, max. 6 % (3 cargas).

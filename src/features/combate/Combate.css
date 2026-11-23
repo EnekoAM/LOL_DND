@@ -1631,6 +1631,7 @@
 
 /* Marca de un efecto «Enfriamiento por objetivo» (p. ej. Firmamento desgarrado) */
 .combat-bonus--mark { border-color: #8b5cf6; color: #d8c8ff; background: rgba(139, 92, 246, 0.14); }
+.combat-bonus--off { opacity: 0.6; border-style: dashed; }
 
 /* Resultado de la última acción: línea principal + chips por efecto */
 .use-card { display: flex; flex-direction: column; gap: 6px; }
@@ -1728,4 +1729,32 @@
   color: #c9a227;
   font-size: 1.3rem;
   cursor: pointer;
+}
+
+/* Elegir objetivos (CombatPromptHost: curaci\00f3n / escudo en \00e1rea). */
+.combat-prompt__options {
+  list-style: none;
+  margin: 0.6rem 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  max-height: 50vh;
+  overflow-y: auto;
+}
+.combat-prompt__option {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.3rem 0.45rem;
+  border: 1px solid rgba(201, 162, 39, 0.25);
+  border-radius: 8px;
+  cursor: pointer;
+}
+.combat-prompt__option:hover {
+  border-color: rgba(201, 162, 39, 0.6);
+}
+.combat-prompt__option small {
+  margin-left: auto;
+  opacity: 0.75;
 }

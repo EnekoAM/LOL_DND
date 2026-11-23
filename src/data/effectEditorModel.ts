@@ -6,7 +6,7 @@ import { LOL_SCALE_KINDS, ruleLolAdAp, type EffectBonusConfig, type EffectRule }
  * Se guarda la misma forma de siempre (EffectBonusConfig): el combate no cambia.
  */
 
-export const FORMULA_KINDS: readonly string[] = ['stat', 'damage', 'heal', 'shield', 'shield-magic', 'shield-physical', 'temp-hp', 'mana', 'attack-speed', 'move-speed', 'vigor', 'damage-reduction', 'damage-amp', 'vulnerable'];
+export const FORMULA_KINDS: readonly string[] = ['stat', 'damage', 'heal', 'shield', 'shield-magic', 'shield-physical', 'temp-hp', 'mana', 'attack-speed', 'move-speed', 'vigor', 'damage-reduction', 'damage-amp', 'vulnerable', 'burn', 'cost-amp'];
 /** Disparadores con objetivo enemigo (para \u00abSolo si el objetivo es un campe\u00f3n\u00bb). */
 export const TARGET_TRIGGERS: readonly string[] = ['on-hit', 'on-attack', 'on-ability-hit', 'on-ability-damage', 'on-cc', 'on-deal-any', 'on-deal-physical', 'on-deal-magic', 'on-deal-true', 'on-deal-or-cc', 'energized-max'];
 export const STACK_KINDS: readonly string[] = ['stat', 'attack-speed', 'move-speed'];
@@ -21,12 +21,16 @@ export const hasValue = (value: unknown): boolean =>
 export function ruleFieldApplies(field: RuleKey, rule: Pick<EffectRule, 'trigger' | 'kind'>): boolean {
   const kind = rule.kind;
   switch (field) {
-    case 'hpBelowPct': return rule.trigger === 'hp-below' || kind === 'execute';
+    case 'hpBelowPct': return rule.trigger === 'hp-below' || kind === 'execute' || rule.trigger === 'always';
+    case 'hpAbovePct': return rule.trigger === 'always';
+    case 'takenDamageTypes': case 'takenFromChampionsOnly': return rule.trigger === 'on-damage-taken' || rule.trigger === 'on-attacked';
     case 'targetHpBelowPct': return kind === 'execute' || kind === 'status' || kind === 'damage' || kind === 'damage-amp';
-    case 'damageTypes': return kind === 'damage-amp';
+    case 'damageTypes': case 'ampSource': return kind === 'damage-amp';
     // critPotencyPct no va aqui: lo lee itemCombatHooks por id (Llamasombria es un estado).
-    case 'lifeSteal': case 'healFromDealtPct': case 'missingHpScalePct': case 'pulseEachTurn': case 'damageType':
+    case 'selfMissingHpScale': return FORMULA_KINDS.includes(kind);
+    case 'lifeSteal': case 'healFromDealtPct': case 'missingHpScalePct': case 'pulseEachTurn':
       return kind === 'damage';
+    case 'damageType': return kind === 'damage' || kind === 'burn';
     // Dados: da\u00f1o y Bonus de stat (AD / AP del LoL en dados d6).
     case 'dice': case 'lolDice': return kind === 'damage' || kind === 'stat';
     case 'fromDamagePct': case 'fromManaSpentPct': return kind === 'heal' || kind === 'mana';
@@ -43,9 +47,15 @@ export function ruleFieldApplies(field: RuleKey, rule: Pick<EffectRule, 'trigger
     case 'flat': case 'ratios': case 'perLevel': case 'levelFrom': return FORMULA_KINDS.includes(kind);
     case 'bounceStacks': case 'bounceLeftoverPct': case 'nonChampionFlat': return kind === 'damage';
     case 'ccImmobilizeOnly': case 'ccSlowIfMelee': return rule.trigger === 'on-cc';
-    case 'championTargetsOnly': return TARGET_TRIGGERS.includes(rule.trigger);
+    case 'championTargetsOnly': return TARGET_TRIGGERS.includes(rule.trigger) || kind === 'damage-amp';
+    case 'ampPerTargetBonusHp': case 'ampMaxPct': return kind === 'damage-amp';
     case 'multiEnemyChampionPct': return FORMULA_KINDS.includes(kind);
     case 'championTakedownOnly': return rule.trigger === 'on-takedown';
+    case 'pickTargets': return kind === 'heal' || kind === 'shield' || kind === 'shield-magic' || kind === 'shield-physical';
+    case 'critDamagePct': case 'critIfCritPct': case 'critIfCritTruePct': return kind === 'crit-strike';
+    case 'critCharges': return kind === 'crit-strike' && rule.trigger !== 'on-hit' && rule.trigger !== 'on-attack';
+    case 'overhealTempHpTurns': return kind === 'heal';
+    case 'alternate': case 'alternateName': return rule.trigger === 'on-hit' || rule.trigger === 'on-attack';
     case 'counterOnly': return STACK_KINDS.includes(kind);
     case 'extendDuration': return kind === 'status' || kind === 'slow' || kind === 'vulnerable';
     case 'auraRange': return false;
@@ -64,7 +74,7 @@ export function lolDiceStatOfRule(rule: Pick<EffectRule, 'kind' | 'stat' | 'dama
 export const ruleFieldVisible = (field: RuleKey, rule: EffectRule): boolean =>
   ruleFieldApplies(field, rule) || hasValue(rule[field]);
 
-const RULE_KEYS: RuleKey[] = ['lolScale', 'lolDice', 'healOverTurns', 'hpBelowPct', 'targetHpBelowPct', 'lifeSteal', 'healFromDealtPct', 'dice', 'missingHpScalePct', 'pulseEachTurn', 'damageType', 'fromDamagePct', 'fromManaSpentPct', 'vs', 'action', 'slowPct', 'statusName', 'spellShield', 'count', 'stat', 'halfAfterTurns', 'permanent', 'stackValue', 'decays', 'stacksPerTrigger', 'flat', 'ratios', 'perLevel', 'levelFrom', 'auraRange', 'damageTypes', 'ccImmobilizeOnly', 'extendDuration', 'bounceStacks', 'bounceLeftoverPct', 'nonChampionFlat', 'counterOnly', 'championTakedownOnly', 'ccSlowIfMelee', 'championTargetsOnly', 'multiEnemyChampionPct'];
+const RULE_KEYS: RuleKey[] = ['lolScale', 'lolDice', 'healOverTurns', 'hpBelowPct', 'hpAbovePct', 'takenDamageTypes', 'takenFromChampionsOnly', 'targetHpBelowPct', 'lifeSteal', 'healFromDealtPct', 'dice', 'missingHpScalePct', 'selfMissingHpScale', 'pulseEachTurn', 'damageType', 'fromDamagePct', 'fromManaSpentPct', 'vs', 'action', 'slowPct', 'statusName', 'spellShield', 'count', 'stat', 'halfAfterTurns', 'permanent', 'stackValue', 'decays', 'stacksPerTrigger', 'flat', 'ratios', 'perLevel', 'levelFrom', 'auraRange', 'damageTypes', 'ccImmobilizeOnly', 'extendDuration', 'bounceStacks', 'bounceLeftoverPct', 'nonChampionFlat', 'counterOnly', 'championTakedownOnly', 'ccSlowIfMelee', 'championTargetsOnly', 'multiEnemyChampionPct', 'ampSource', 'ampPerTargetBonusHp', 'ampMaxPct', 'outOfCombatTurns', 'alternate', 'alternateName', 'pickTargets', 'critDamagePct', 'critCharges', 'critIfCritPct', 'critIfCritTruePct', 'overhealTempHpTurns'];
 
 /** Al cambiar \u00abCu\u00e1ndo\u00bb o \u00abQu\u00e9\u00bb: se quitan los campos que ya no se usan (lo oculto no se guarda). */
 export function dropUnusedFields(rule: EffectRule): EffectRule {
@@ -173,11 +183,15 @@ export function serializeConfig(config: EffectBonusConfig): EffectBonusConfig {
 
 export const FIELD_LABEL: Partial<Record<RuleKey, string>> = {
   hpBelowPct: 'Vida del portador por debajo de %',
+  hpAbovePct: 'Vida del portador por encima de %',
+  takenDamageTypes: 'Solo da\u00f1o recibido de tipo',
+  takenFromChampionsOnly: 'Solo da\u00f1o recibido de campeones',
   targetHpBelowPct: 'Solo si el objetivo tiene menos de % de vida',
   lifeSteal: 'Aplica robo de vida',
   healFromDealtPct: 'Cura % del da\u00f1o hecho',
   dice: 'Dados',
   missingHpScalePct: 'Hasta +% seg\u00fan la vida que le falta al objetivo',
+  selfMissingHpScale: 'Escala con tu vida faltante (0 \u2192 valor entero)',
   critPotencyPct: 'Cr\u00edtico al % de potencia',
   pulseEachTurn: 'Se repite cada turno',
   damageType: 'Tipo de da\u00f1o',
@@ -202,6 +216,18 @@ export const FIELD_LABEL: Partial<Record<RuleKey, string>> = {
   ccSlowIfMelee: 'Ralentizar cuenta si es cuerpo a cuerpo',
   championTargetsOnly: 'Solo si el objetivo es un campe\u00f3n',
   multiEnemyChampionPct: '+% si hay m\u00e1s de un campe\u00f3n enemigo cerca (pregunta al aplicar)',
+  ampSource: 'Solo da\u00f1o de',
+  ampPerTargetBonusHp: '+1% cada X de vida adicional del objetivo',
+  ampMaxPct: 'M\u00e1ximo (%)',
+  outOfCombatTurns: 'Fuera de combate con campeones enemigos durante X turnos',
+  alternate: 'Alterna (golpe A / B)',
+  alternateName: 'Nombre del golpe',
+  pickTargets: 'Elegir objetivos al aplicar (\u00e1rea)',
+  critDamagePct: 'Da\u00f1o cr\u00edtico total (%)',
+  critCharges: 'AA cr\u00edticos (cargas)',
+  critIfCritPct: 'Si ya era cr\u00edtico: da\u00f1o cr\u00edtico total (%)',
+  critIfCritTruePct: 'Si ya era cr\u00edtico: % del da\u00f1o como verdadero',
+  overhealTempHpTurns: 'Lo que sobra de la cura \u2192 vida temporal (turnos)',
   bounceStacks: 'Rebota a enemigos adicionales (cargas)',
   bounceLeftoverPct: '+% al principal por carga sobrante',
   nonChampionFlat: 'Fijo contra no campeones',
@@ -236,7 +262,7 @@ export function ruleWarnings(rule: EffectRule, config: EffectBonusConfig, kindLa
   if (rule.stackValue && !rule.permanent) out.push('«La carga guarda el valor calculado» necesita «Cargas permanentes».');
   if (rule.decays && (rule.duration ?? config.duration) === -1) out.push('«Decae durante la duración» necesita una duración en turnos (no «hasta el final del combate»).');
   if (rule.duration != null && config.duration != null && rule.duration === config.duration) out.push('La duraci\u00f3n propia es igual que la del efecto: sobra.');
-  if (FORMULA_KINDS.includes(rule.kind) && !rule.flat && !rule.ratios?.some(ratio => ratio.pct) && !rule.perLevel?.length && !rule.dice && !rule.fromDamagePct && !rule.fromManaSpentPct && !ruleLolAdAp(rule) && !rule.counterOnly) {
+  if (FORMULA_KINDS.includes(rule.kind) && !rule.flat && !rule.ratios?.some(ratio => ratio.pct) && !rule.perLevel?.length && !rule.dice && !rule.fromDamagePct && !rule.fromManaSpentPct && !ruleLolAdAp(rule) && !rule.counterOnly && !rule.ampPerTargetBonusHp) {
     out.push('Falta el valor (fijo, por nivel, dados o un escalado).');
   }
   return out;

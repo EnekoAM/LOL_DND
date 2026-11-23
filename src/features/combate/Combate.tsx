@@ -6,9 +6,9 @@ import { useAppRole, useMyPlayerName } from '../../data/appRoleContext';
 import { canSeeHp, participantHp, participantHpPools, type DamageAmount, type DamageApplyOpts, type TargetDamage } from './combatHp';
 import { useNamedEffectDescriptions } from '../../data/namedEffectDescriptions';
 import { critMultiplier } from './combatMitigation';
-import { hasVigorItem, participantContext, isTempGrant, receivedPct, receivedText, shieldWord, type PoolKind, type PoolOpts } from './effectRules';
+import { combatExtraLines, hasVigorItem, participantContext, isTempGrant, receivedPct, receivedText, shieldWord, type PoolKind, type PoolOpts } from './effectRules';
 import { participantItems } from './itemCombatHooks';
-import { afterDamageTaken, fireCcEffects, fireTakedownEffects, HIT_BY_PREFIX, isImmobilizingEffectName, vulnerablePct, cinderbloomCrit, expiredPendingByPrefix, firePendingHalfShields, firePendingItemDamage, fireDealtDamageEffects, fireReactiveItemEffects, grievousCutPct, incomingDamageReductionPct, itemDamageAmpPct, damageAmpRules } from './itemCombatHooks';
+import { incomingCritReduction, afterDamageTaken, fireCcEffects, fireTakedownEffects, HIT_BY_PREFIX, isImmobilizingEffectName, vulnerablePct, cinderbloomCrit, expiredPendingByPrefix, firePendingHalfShields, firePendingItemDamage, fireDealtDamageEffects, fireReactiveItemEffects, grievousCutPct, incomingDamageReductionPct, itemDamageAmpPct, damageAmpRules } from './itemCombatHooks';
 import { participantAbilities } from './abilityRules';
 import CombatTargetPicker from './CombatTargetPicker';
 import CombatPromptHost from './CombatPromptHost';
@@ -63,7 +63,8 @@ import {
 } from '../../data/combat';
 import { useLiveRevision } from '../../data/live';
 import { loadNpcs, type Npc } from '../../data/npcs';
-import { needsSheet, snapshotChampion, snapshotNpc, withSheet } from '../../data/combatSheet';
+import { needsSheet, participantChampion, snapshotChampion, snapshotNpc, withSheet } from '../../data/combatSheet';
+import { championPool, playerPool } from './CombatAbilityUseSection';
 import { PLAYERS, playerPortraitUrl, savePlayerPatch } from '../../data/players';
 import { permanentStackSaver } from '../../data/permanentStacks';
 import { tickActiveEffects, tickCooldowns } from '../../data/stacks';
@@ -81,6 +82,8 @@ import {
   type AddMode,
   type SearchOption,
 } from './combatHelpers';
+import { championCombatPair, keepChampionCombatMarker, withChampionCombatMarker } from './championCombat';
+import { burnTicks, burnWord, type BurnTick } from './burns';
 import './Combate.css';
 
 const MODE_LABEL: Record<AddMode, string> = {
@@ -136,6 +139,7 @@ export default function Combate() {
   const reactingRef = useRef(false);
   /** Evita encadenar "Al infligir daño" dentro de otro. */
   const dealingRef = useRef(false);
+  const allyHealRef = useRef(false);
   const myPlayer = useMyPlayerName();
   const combatRev = useLiveRevision('combat');
   const playersRev = useLiveRevision('players');
@@ -284,6 +288,18 @@ export default function Combate() {
         if (!(amount > 0)) return null;
       }
     }
+    // Resiliencia: reducci\u00f3n del golpe cr\u00edtico entero que recibe (AA con cr\u00edtico, cr\u00edtico forzado, habilidades que critean).
+    if (opts?.critical) {
+      const crit = incomingCritReduction(target, effectData, partyLevel());
+      if (crit.pct > 0) {
+        const reduced = Math.max(0, Math.floor(amount * crit.factor));
+        if (reduced !== amount) {
+          logCombat({ title: `Resiliencia · ${target.name}`, actor: target.name, lines: [`${crit.names.join(' \u00d7 ')}: ${String(crit.pct).replace('.', ',')}% menos de da\u00f1o del golpe cr\u00edtico: ${amount} \u2192 ${reduced} (hacia abajo)`] });
+          amount = reduced;
+        }
+        if (!(amount > 0)) return null;
+      }
+    }
     const flat = incomingFlatDamageReduction(
       target,
       stateRef.current.participants.map(entry => ({ ...entry, abilities: abilitiesOf(entry) })),
@@ -309,11 +325,11 @@ export default function Combate() {
     }
     // Reglas «Amplifica el daño» del atacante (Llamasombría): tipo de daño y vida del objetivo antes del golpe.
     if (attacker && opts?.damageType) {
-      for (const amp of damageAmpRules(attacker, target, effectData, opts.damageType, partyLevel())) {
+      for (const amp of damageAmpRules(attacker, target, effectData, opts.damageType, partyLevel(), opts.fromAbility ? 'ability' : opts.fromAutoAttack ? 'attack' : undefined)) {
         const boosted = Math.ceil(amount * (1 + amp.pct / 100));
         const factor = String(Math.round((1 + amp.pct / 100) * 1000) / 1000).replace('.', ',');
         const word = opts.damageType === 'magic' ? 'mágico' : opts.damageType === 'true' ? 'verdadero' : 'físico';
-        logCombat({ title: `${amp.name} · ${target.name}`, actor: attacker.name, lines: [`${amp.name}: crítico ×${factor} (${amp.why}) · daño ${word} ${amount} → ${boosted}`] });
+        logCombat({ title: `${amp.name} · ${target.name}`, actor: attacker.name, lines: [amp.stacked ? `${amp.name}: +${String(amp.pct).replace('.', ',')}% (${amp.why}) \u00b7 da\u00f1o ${word} ${amount} \u2192 ${boosted}` : `${amp.name}: cr\u00edtico \u00d7${factor} (${amp.why}) \u00b7 da\u00f1o ${word} ${amount} \u2192 ${boosted}`] });
         amount = boosted;
       }
     }
@@ -460,6 +476,7 @@ export default function Combate() {
       }
     }
     // Asistencias: marca en el objetivo de qui\u00e9n le ha da\u00f1ado (2 turnos).
+    if (opts?.attackerId && opts.attackerId !== targetId) await touchChampionCombat(opts.attackerId, [targetId]);
     if (opts?.attackerId && opts.attackerId !== targetId && result.after > 0) {
       try { await markHitBy(targetId, opts.attackerId); } catch { /* sin marca: no cuenta como asistencia */ }
     }
@@ -484,7 +501,9 @@ export default function Combate() {
         entry.id === targetId ? { ...entry, defeated: true } : entry
       ));
       await persist(syncOrder(nextList, stateRef.current.participants[stateRef.current.turnIndex]?.id));
-      if (assisters.length) await fireAssistTakedowns(targetId, assisters);
+      // Da\u00f1o en el tiempo (Quemadura): el portador no tiene acci\u00f3n propia que dispare sus reglas \u00abAl matar\u00bb; cuenta aqu\u00ed.
+      const credited = opts?.dot && opts.attackerId && opts.attackerId !== targetId && !assisters.includes(opts.attackerId) ? [...assisters, opts.attackerId] : assisters;
+      if (credited.length) await fireAssistTakedowns(targetId, credited);
     }
     return result;
   };
@@ -561,6 +580,41 @@ export default function Combate() {
     } catch {
       logCombat({ title: 'Vida temporal caducada', actor: self.name, lines: [`Vida temporal de ${names}: ${why} \u2192 quitar ${removed} a mano`] });
     }
+  };
+
+  /**
+   * \u00abAl curar o escudar a un aliado\u00bb (Torrentes): cura o escudo de un participante a OTRO campe\u00f3n aliado (a s\u00ed mismo no; la vida
+   * temporal no cuenta). Tras aplicarlo reaccionan las reglas de quien cura, con ese aliado de objetivo. Sin anidar.
+   */
+  const allyPoolChange = async (healerId: string, targetId: string, kind: Exclude<PoolKind, 'mana'>, amount: number, opts?: PoolOpts): Promise<(() => Promise<void>) | null> => {
+    const undo = await poolChange(targetId, kind, amount, opts);
+    if (!undo || kind === 'temp' || healerId === targetId || allyHealRef.current) return undo;
+    const healer = stateRef.current.participants.find(entry => entry.id === healerId);
+    const ally = stateRef.current.participants.find(entry => entry.id === targetId);
+    if (!healer || !ally || (ally.kind !== 'champion' && ally.kind !== 'player') || !isAllyOf(ally, healer)) return undo;
+    allyHealRef.current = true;
+    try {
+      const next = await fireReactiveItemEffects('on-ally-heal-shield', healer, {
+        level: partyLevel(),
+        effectData,
+        participants: stateRef.current.participants,
+        callbacks: {
+          onTargetDamage: (id: string, value: DamageAmount, o?: DamageApplyOpts) => damageTarget(id, value, o),
+          onTargetBonuses: targetBonuses,
+          onSelfPool: (k: PoolKind, value: number, o?: PoolOpts) => poolChange(healer.id, k, value, o),
+          onTargetPool: (id: string, k: Exclude<PoolKind, 'mana'>, value: number, o?: PoolOpts) => poolChange(id, k, value, o),
+          onApplySourcedEffect: (ids: string[], input: SourcedEffectInput) => applySourcedToMany(ids, input, healer.id),
+        },
+      }, [targetId]);
+      if (next) {
+        const saved = await saveCombatBonuses(healer.id, next);
+        stateRef.current = saved;
+        setState(saved);
+      }
+    } finally {
+      allyHealRef.current = false;
+    }
+    return undo;
   };
 
   const poolChange = async (participantId: string, kind: PoolKind, amount: number, opts?: PoolOpts): Promise<(() => Promise<void>) | null> => {
@@ -688,6 +742,22 @@ export default function Combate() {
     stateRef.current = saved;
     setState(saved);
   };
+  // \u00abFuera de combate con campeones enemigos\u00bb: da\u00f1o o control entre campeones / players enemigos renueva la marca de los dos.
+  const touchChampionCombat = async (aId: string | undefined, bIds: string[]) => {
+    if (!canAct || !aId) return;
+    for (const id of championCombatPair(stateRef.current.participants, aId, bIds)) {
+      const who = stateRef.current.participants.find(p => p.id === id);
+      const next = who ? withChampionCombatMarker(who.bonuses) : null;
+      if (!next) continue;
+      try {
+        const saved = await saveCombatBonuses(id, next);
+        stateRef.current = saved;
+        setState(saved);
+      } catch {
+        // Sin permiso para ese participante (User): no se marca.
+      }
+    }
+  };
   const assistersOf = (victimId: string, killerId: string | undefined): string[] => {
     const victim = stateRef.current.participants.find(p => p.id === victimId);
     const ids = (victim?.bonuses ?? [])
@@ -789,7 +859,10 @@ export default function Combate() {
     }
     if (!base.some(entry => ids.has(entry.id))) return;
     const participants = base.map(entry => (ids.has(entry.id) ? applySourcedEffect(entry, input) : entry));
-    return persist(syncOrder(participants, stateRef.current.participants[stateRef.current.turnIndex]?.id)).then(() => fireCcTrigger(applierId, [...ids], input));
+    const isCc = !input.restore && (isControlEffectName(input.name) || isImmobilizingEffectName(input.name));
+    return persist(syncOrder(participants, stateRef.current.participants[stateRef.current.turnIndex]?.id))
+      .then(() => (isCc ? touchChampionCombat(applierId, [...ids]) : undefined))
+      .then(() => fireCcTrigger(applierId, [...ids], input));
   };
 
   const current = ordered[state.turnIndex];
@@ -1086,6 +1159,64 @@ export default function Combate() {
     return true;
   };
 
+  /**
+   * Regeneraci\u00f3n de man\u00e1 en combate: al empezar su turno, +1 man\u00e1 por punto de \u00abRegen. man\u00e1\u00bb total
+   * (rol + \u00edtems + bonus + reglas \u00abSiempre\u00bb; hacia abajo), hasta el m\u00e1ximo. 3 puntos = 100% de regen. base del LoL.
+   * Players: man\u00e1 actual de la ficha; campeones: su recurso si es man\u00e1. Derrotados no regeneran.
+   * Solo lo hace la pesta\u00f1a que pasa el turno (como las curas repartidas): no se aplica dos veces.
+   */
+  const regenManaAtTurnStart = async (participantId: string) => {
+    const self = stateRef.current.participants.find(p => p.id === participantId);
+    if (!self || self.defeated) return;
+    const level = partyLevel();
+    const context = participantContext(self, level, combatExtraLines(self, level, effectData));
+    const raw = context?.ctx.stats.manaRegen;
+    const points = Math.floor((typeof raw === 'number' ? raw : Number(raw)) + 1e-9);
+    if (!Number.isFinite(points) || points <= 0) return;
+    let pool: { current: number; max: number } | null = null;
+    if (self.kind === 'player') {
+      const player = PLAYERS.find(entry => entry.name === self.sourceId);
+      if (player) pool = playerPool(player, 'pool');
+    } else {
+      const champion = participantChampion(self);
+      if (champion) {
+        const view = championPool(champion, self, 'pool');
+        if (!view.resourceId || view.resourceId === 'mana') pool = view;
+      }
+    }
+    if (!pool || !(pool.max > 0)) return;
+    const next = Math.min(pool.max, pool.current + points);
+    if (next <= pool.current) return;
+    try {
+      const result = await saveCombatResource(participantId, next, pool.max);
+      stateRef.current = result.combat;
+      setState(result.combat);
+      setTrackerBump(n => n + 1);
+      logCombat({ title: `Regeneraci\u00f3n de man\u00e1 \u00b7 ${self.name}`, actor: self.name, lines: [`Regen. man\u00e1 ${points} \u2192 +${next - pool.current} man\u00e1 al empezar su turno (${pool.current} \u2192 ${next} / ${pool.max})${next === pool.max && pool.current + points > pool.max ? ' (tope: man\u00e1 m\u00e1ximo)' : ''}`] });
+    } catch {
+      // Sin permiso (otra ficha) o sin conexi\u00f3n: no se regenera en este paso de turno.
+    }
+  };
+
+  // Quemaduras: al empezar el turno del quemado, un tramo de cada una (da\u00f1o del tipo de la regla, con el portador como atacante).
+  const fireBurnTicks = async (targetId: string, ticks: BurnTick[]) => {
+    for (const tick of ticks) {
+      const who = stateRef.current.participants.find(p => p.id === targetId);
+      if (!who || who.defeated) return;
+      const attacker = tick.attackerId ? stateRef.current.participants.find(p => p.id === tick.attackerId) : undefined;
+      let line: string;
+      try {
+        const result = await damageTarget(targetId, tick.amount, { damageType: tick.type, ...(attacker ? { attackerId: attacker.id } : {}), fromRule: true, dot: true });
+        line = result
+          ? `${tick.label}: ${tick.amount} de da\u00f1o ${burnWord(tick.type)} \u2192 ${result.name} (vida ${result.before} \u2192 ${result.after})${result.absorbed ? ` \u00b7 ${result.absorbed} absorbido` : ''}${tick.left > 0 ? ` \u00b7 quedan ${tick.left} t.` : ' \u00b7 se apaga'}${result.before > 0 && result.after <= 0 ? ' \u00b7 \u00a1derrotado!' : ''}`
+          : `${tick.label}: sin efecto (${who.name})`;
+      } catch (err) {
+        line = `${tick.label}: error (${err instanceof Error ? err.message : 'da\u00f1o'})`;
+      }
+      logCombat({ title: `Quemadura \u00b7 ${who.name}`, actor: attacker?.name ?? '', lines: [line] });
+    }
+  };
+
   const nextTurn = () => {
     if (ordered.length === 0) return;
     let turnIndex = state.turnIndex + 1;
@@ -1107,6 +1238,7 @@ export default function Combate() {
     const expiredTemp = expiredPendingByPrefix(beforeTarget?.bonuses, afterTarget?.bonuses, 'temphp:');
     // Cura repartida: un tramo al empezar su turno (lo que queda se guarda en el bonus).
     const hot = hotTicks(beforeTarget, afterTarget);
+    const burns = burnTicks(beforeTarget);
     const participantsAfterHot = hot.bonuses && targetId ? participants.map(p => (p.id === targetId ? { ...p, bonuses: hot.bonuses } : p)) : participants;
     const sorted = sortByInitiative(participantsAfterHot);
     const idx = sorted.findIndex(p => p.id === targetId);
@@ -1116,6 +1248,8 @@ export default function Combate() {
       .then(() => (targetId && expiredHeals.length ? firePendingHeals(targetId, expiredHeals) : undefined))
       .then(() => (targetId && expiredTemp.length ? removeExpiredTempHp(targetId, expiredTemp) : undefined))
       .then(() => (targetId && hot.ticks.length ? fireHotTicks(targetId, hot.ticks) : undefined))
+      .then(() => (targetId && burns.length ? fireBurnTicks(targetId, burns) : undefined))
+      .then(() => (targetId ? regenManaAtTurnStart(targetId) : undefined))
       .then(() => (targetId && expiredDamage.length ? firePendingItemDamage(targetId, expiredDamage, (id, value) => damageTarget(id, value)) : undefined))
       .then(() => (targetId && expiredHalf.length ? firePendingHalfShields(targetId, expiredHalf, reduceShieldBy, async (id, bonuses) => { const saved = await saveCombatBonuses(id, bonuses); stateRef.current = saved; setState(saved); }, () => stateRef.current.participants.find(p => p.id === targetId)?.bonuses ?? []) : undefined))
       .then(async () => {
@@ -1233,15 +1367,19 @@ export default function Combate() {
     const self = stateRef.current.participants.find(p => p.id === participantId);
     const pools = self ? participantHpPools(self) : null;
     if (!self || !pools) return;
+    // Tipo por el final de la marca (|physical / |magic: escudos f\u00edsico / m\u00e1gico de reglas de objeto); sin \u00e9l, escudo normal.
+    const typeOf = (bonus: CombatBonus): 'shield' | 'physicalShield' | 'magicShield' => ((bonus.source ?? '').endsWith('|physical') ? 'physicalShield' : (bonus.source ?? '').endsWith('|magic') ? 'magicShield' : 'shield');
+    const givenOf = (key: 'shield' | 'physicalShield' | 'magicShield') => expired.filter(bonus => typeOf(bonus) === key).reduce((sum, bonus) => sum + Math.max(0, bonus.amount), 0);
+    const cut = { shield: Math.min(pools.shield, givenOf('shield')), physicalShield: Math.min(pools.physicalShield, givenOf('physicalShield')), magicShield: Math.min(pools.magicShield, givenOf('magicShield')) };
     const given = expired.reduce((sum, bonus) => sum + Math.max(0, bonus.amount), 0);
-    const removed = Math.min(pools.shield, given);
+    const removed = cut.shield + cut.physicalShield + cut.magicShield;
     const names = expired.map(bonus => bonus.label ?? 'habilidad').join(', ');
     if (removed <= 0) {
       logCombat({ title: 'Escudo caducado', actor: self.name, lines: [`Escudo de ${names}: caduca (ya estaba gastado)`] });
       return;
     }
     try {
-      const result = await saveCombatHp(participantId, pools.current, undefined, { tempHp: pools.tempHp, shield: pools.shield - removed });
+      const result = await saveCombatHp(participantId, pools.current, undefined, { tempHp: pools.tempHp, shield: pools.shield - cut.shield, ...(cut.physicalShield ? { physicalShield: pools.physicalShield - cut.physicalShield } : {}), ...(cut.magicShield ? { magicShield: pools.magicShield - cut.magicShield } : {}) });
       stateRef.current = result.combat;
       setState(result.combat);
       setTrackerBump(n => n + 1);
@@ -1298,7 +1436,7 @@ export default function Combate() {
           onTargetDamage={isAdmin || p.id === myParticipantId ? damageTarget : undefined}
           onTargetBonuses={isAdmin || p.id === myParticipantId ? targetBonuses : undefined}
           onPoolChange={isAdmin || p.id === myParticipantId ? (kind, amount, opts) => poolChange(p.id, kind, amount, opts) : undefined}
-          onTargetPool={isAdmin || p.id === myParticipantId ? (targetId, kind, amount, opts) => poolChange(targetId, kind, amount, opts) : undefined}
+          onTargetPool={isAdmin || p.id === myParticipantId ? (targetId, kind, amount, opts) => allyPoolChange(p.id, targetId, kind, amount, opts) : undefined}
           onManualDamage={canAct ? async amount => {
             // Daño apuntado a mano (players: enemigos con «Vida ?»): mismo camino que las habilidades.
             const result = await damageTarget(p.id, amount);
@@ -1311,8 +1449,17 @@ export default function Combate() {
             // CD puestos durante la acci\u00f3n por reacciones (\u00abAl infligir da\u00f1o\u00bb, Eclipse...): la lista de la acci\u00f3n no los trae; no se pisan.
             const before = new Set((p.bonuses ?? []).map(bonus => bonus.source));
             const fresh = stateRef.current.participants.find(entry => entry.id === p.id)?.bonuses ?? [];
-            const kept = fresh.filter(bonus => bonus.stat === 'cooldown' && (bonus.source ?? '').startsWith('cd:') && !before.has(bonus.source) && !bonuses.some(entry => entry.source === bonus.source));
-            const saved = await saveCombatBonuses(p.id, kept.length ? [...bonuses, ...kept] : bonuses);
+            // Igual con los buffs de efectos (fx:) que pone una reacci\u00f3n durante la acci\u00f3n (Torrentes al curar a un aliado): nuevos se a\u00f1aden;
+            // si la acci\u00f3n trae el de antes sin tocar y la reacci\u00f3n lo renov\u00f3, vale el renovado.
+            const beforeJson = new Map((p.bonuses ?? []).map(bonus => [bonus.source ?? '', JSON.stringify(bonus)] as const));
+            const kept = fresh.filter(bonus => {
+              const source = bonus.source ?? '';
+              if (before.has(bonus.source) || bonuses.some(entry => entry.source === bonus.source)) return false;
+              return (bonus.stat === 'cooldown' && source.startsWith('cd:')) || source.startsWith('fx:');
+            });
+            const renewed = new Map(fresh.filter(bonus => (bonus.source ?? '').startsWith('fx:') && beforeJson.has(bonus.source ?? '') && beforeJson.get(bonus.source ?? '') !== JSON.stringify(bonus)).map(bonus => [bonus.source ?? '', bonus] as const));
+            const merged = renewed.size ? bonuses.map(entry => (renewed.has(entry.source ?? '') && beforeJson.get(entry.source ?? '') === JSON.stringify(entry) ? renewed.get(entry.source ?? '')! : entry)) : bonuses;
+            const saved = await saveCombatBonuses(p.id, keepChampionCombatMarker(kept.length ? [...merged, ...kept] : merged, fresh));
             stateRef.current = saved;
             setState(saved);
           }}

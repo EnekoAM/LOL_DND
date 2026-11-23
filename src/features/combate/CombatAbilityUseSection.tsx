@@ -15,7 +15,7 @@ import { critMultiplier, effectiveResistLine, hitRollLines } from './combatMitig
 import { permanentStackSaver } from '../../data/permanentStacks';
 import { useNamedEffectDescriptions } from '../../data/namedEffectDescriptions';
 import { participantAbilities, stackGainOwners } from './abilityRules';
-import { abilityDischargesVigor, vigorChainTargets, vigorChainOnHit, activeNamedEffects, armAfterAbility, combatExtraLines, fireEffectRules, hasVigorItem, participantContext, poolAmount, vampHeal, vigorEffects, type EffectCallbacks, type EffectTriggerName } from './effectRules';
+import { spendCritCharge, abilityDischargesVigor, vigorChainTargets, vigorChainOnHit, activeNamedEffects, armAfterAbility, combatExtraLines, fireEffectRules, hasVigorItem, participantContext, poolAmount, vampHeal, vigorEffects, forcedCritFor, abilityCostAmpPct, type EffectCallbacks, type EffectTriggerName } from './effectRules';
 import { VIGOR_MAX, VIGOR_PER_AA } from '../../data/combat';
 import { partyLevel, subscribeParty } from '../../data/party';
 import { PLAYERS, PLAYER_ABILITY_SLOTS, type Player, type PlayerListPatch } from '../../data/players';
@@ -681,7 +681,9 @@ export default function CombatAbilityUseSection({
     const skipCost = spend.kind === 'none' || recastOn || toggleOn;
     const baseCost = skipCost ? 0 : stackedAbilityCost(parseAbilityCost(ability.cost, row.rank) ?? 0, participant.bonuses, row.name, ability.mechanics?.costStacks);
     const auraMana = skipCost ? 0 : extraManaFromAuras(participant, participants, baseCost);
-    const cost = skipCost ? 0 : baseCost + auraMana;
+    // \u00abCoste de habilidades +X%\u00bb (Man\u00e1 hecho real): solo el recurso de la barra (no vida), hacia arriba.
+    const costAmp = skipCost || spend.kind !== 'pool' ? 0 : abilityCostAmpPct(participant.bonuses);
+    const cost = skipCost ? 0 : costAmp > 0 ? Math.ceil((baseCost + auraMana) * (1 + costAmp / 100) - 1e-9) : baseCost + auraMana;
     const spendPool = spend.kind === 'none' ? null : currentFor(spend.kind === 'hp' ? 'hp' : 'pool');
     if (toggleOn || (mechanics?.selfStatus?.cancelable && selfOn)) {
       await endAbilityToggle(row);
@@ -715,6 +717,7 @@ export default function CombatAbilityUseSection({
     let damageTotal = 0;
     let detail: string | undefined;
     const abilityLog: string[] = [`${row.seal} «${row.name}»${phaseNote} de ${participant.name}`];
+    if (costAmp > 0 && cost > 0) abilityLog.push(`Coste +${fmt(costAmp)}% (efectos activos): ${fmt(baseCost + auraMana)} \u2192 ${fmt(cost)}`);
     const critOn = crit;
     const isolatedOn = isolated;
     const inAreaOn = selfInArea;
@@ -1270,7 +1273,7 @@ export default function CombatAbilityUseSection({
     }
   };
 
-  const passivesFor = async (trigger: 'on-hit' | 'on-ability', targetIds: string[], kills: string[] = [], abilityOnHit = false, damaged?: boolean, seed?: MechanicsSeed, opts?: { ultimate?: boolean }): Promise<PassiveResult> => {
+  const passivesFor = async (trigger: 'on-hit' | 'on-ability', targetIds: string[], kills: string[] = [], abilityOnHit = false, damaged?: boolean, seed?: MechanicsSeed, opts?: { ultimate?: boolean; /** AA cr\u00edtico (\u00abSi es cr\u00edtico, reduce el CD\u00bb). */ critical?: boolean }): Promise<PassiveResult> => {
     const base = participantContext(participant, level, extra);
     const items = base?.items ?? [];
     const prev = participant.bonuses ?? [];
@@ -1452,6 +1455,7 @@ export default function CombatAbilityUseSection({
         onTargetBonuses,
         onApplySourcedEffect: (ids, input) => onApplySourcedEffect(ids, input),
         onSelfPool: onPoolChange,
+        onTargetPool,
         pickArea: (primary, name) => askTargets(`${name}: objetivo + cercanos`, primary),
         pickBounce: (primary, name, max) => askTargets(`${name}: principal + hasta ${max - 1} enemigos adicionales (las cargas sin objetivo suman da\u00f1o al principal)`, primary, max, undefined, 'Lanzar'),
         onPermanentStack: permanentStackSaver(participant, onPlayerPatch),
@@ -1462,8 +1466,8 @@ export default function CombatAbilityUseSection({
           else await combatPatchRef.current({ actionsLeft: { ...participant.actionsLeft, attacks: left.attacks, abilities: left.abilities, [kind]: nextLeft } });
         },
       };
-      const fire = async (name: EffectTriggerName, ids: string[], basicAttack = true, extra?: { takedownOf?: string }) => {
-        const result = await fireEffectRules({ trigger: name, effects, ctx: base.ctx, bonuses, targetIds: ids, participants, level, callbacks, bearer: { id: participant.id, name: participant.name }, basicAttack, ...(extra?.takedownOf ? { takedownOf: extra.takedownOf } : {}), ...(name === 'on-ability-hit' && damaged !== undefined ? { damaged } : {}) });
+      const fire = async (name: EffectTriggerName, ids: string[], basicAttack = true, extra?: { takedownOf?: string; allTargetIds?: string[] }) => {
+        const result = await fireEffectRules({ trigger: name, effects, ctx: base.ctx, bonuses, targetIds: ids, participants, level, callbacks, bearer: { id: participant.id, name: participant.name }, basicAttack, ...(name === 'on-hit' && basicAttack && opts?.critical ? { critical: true } : {}), ...(extra?.takedownOf ? { takedownOf: extra.takedownOf } : {}), ...(extra?.allTargetIds ? { allTargetIds: extra.allTargetIds } : {}), ...(name === 'on-ability-hit' && damaged !== undefined ? { damaged } : {}) });
         bonuses = result.bonuses;
         changed = changed || result.changed;
         notes.push(...result.notes, ...result.manual.map(text => `a mano: ${text}`));
@@ -1535,7 +1539,7 @@ export default function CombatAbilityUseSection({
         ruleVigor = hit.vigor;
         // «Al infligir da\u00f1o con una habilidad» (Eco de Luden): solo si la habilidad ha hecho da\u00f1o; su primer objetivo es el principal.
         if (trigger === 'on-ability' && damaged !== false) {
-          const dealtRules = await fire('on-ability-damage', [targetIds[0]], false);
+          const dealtRules = await fire('on-ability-damage', [targetIds[0]], false, { allTargetIds: targetIds });
           allKills.push(...dealtRules.kills);
         }
         // Habilidad con «Aplica efectos de impacto»: también las reglas de impacto (no las de solo AA ni el Vigor del AA).
@@ -2620,6 +2624,7 @@ export default function CombatAbilityUseSection({
     setCrit(false);
     const critChips: ResultChip[] = [];
     let aaCritical = false;
+    let forcedCrit: ReturnType<typeof forcedCritFor> = null;
     let headline: string;
     let detail: string | undefined;
     let total: number;
@@ -2639,11 +2644,16 @@ export default function CombatAbilityUseSection({
         critChips.push({ kind: 'buff', text: `Formidable +${form.amount}`, title: `${String(form.hpPct).replace('.', ',')}% de la vida máxima` });
       }
       // Crítico (solo AA físico): daño × DAÑO CRÍT, hacia arriba. Las reglas de impacto no critean.
-      const critical = critOn && type === 'AD';
+      // \u00abSiguiente AA cr\u00edtico\u00bb (Golpe de escudo de luz): sin cr\u00edtico marcado, critea con X% del da\u00f1o cr\u00edtico total = \u00d7 (1 + X% \u00d7 (DA\u00d1O CR\u00cdT \u2212 1)).
+      // Con el cr\u00edtico ya marcado solo cuentan las reglas con \u00abSi ya era cr\u00edtico\u00bb (Bombardeo inicial: 100% + 15% verdadero).
+      const forced = type === 'AD' && target ? forcedCritFor(participant, level, effectData, target, critOn) : null;
+      forcedCrit = forced;
+      const critical = (critOn || !!forced) && type === 'AD';
       aaCritical = critical;
       const normal = total;
       const noCrit = critical ? critNoDamageOwner() : undefined;
-      const mult = critical && !noCrit ? critMultiplier(stats as Record<string, unknown>) : 1;
+      const fullMult = critMultiplier(stats as Record<string, unknown>);
+      const mult = critical && !noCrit ? (forced ? 1 + (forced.pct / 100) * (fullMult - 1) : fullMult) : 1;
       if (critical && !noCrit) total = Math.ceil(normal * mult);
       headline = `«AA»${critical ? ' CRÍTICO' : ''} ${formatDamageAmount(total)} de ${formatDamageType(type === 'AP' ? 'magico' : 'fisico')}`;
       const dice = roll.groups.map(group => `${group.sign < 0 ? '−' : ''}${group.count}d${group.sides}: [${group.rolls.join(', ')}]`);
@@ -2660,10 +2670,12 @@ export default function CombatAbilityUseSection({
         `Daño ${type === 'AP' ? 'mágico' : 'físico'} = ${type} total ${String(source)}: ${rollText(roll)}${aaAmp.bonus ? ` + ${fmt(aaAmp.bonus)} (\u00edtems) = ${fmt(rolledTotal)}` : ''}${pct === 1 ? '' : ` × ${pctLabel} (AP por nivel ${attackLevel}) = ${fmt(raw)}${total !== raw ? ` → ${fmt(total)} (redondeo ↑)` : ''}`}`,
         ...rollAmpLines(aaAmp),
         ...aaMods.log,
+        ...(forced ? [`${forced.name}: ${forced.alreadyCrit ? 'ya era cr\u00edtico \u2192 cr\u00edtico' : 'AA cr\u00edtico forzado'} al ${fmt(forced.pct)}% del da\u00f1o cr\u00edtico total \u2192 \u00d7 (1 + ${fmt(forced.pct)}% \u00d7 (${fmt(fullMult)} \u2212 1)) = \u00d7 ${fmt(mult)}`] : []),
         ...(critical && noCrit ? [`CRÍTICO sin daño extra (P «${noCrit}»: los críticos no hacen daño extra) → ${fmt(total)}`] : []),
         ...(critical && !noCrit ? [`CRÍTICO: ${fmt(normal)} × DAÑO CRÍT ${fmt(mult)} = ${fmt(normal * mult)}${total !== normal * mult ? ` → ${fmt(total)} (redondeo ↑)` : ''} (los efectos de impacto no critean)`] : []),
       );
       critChips.push(...rollAmpChips(aaAmp), ...aaMods.chips);
+      if (forced) critChips.push({ kind: 'buff', text: `${forced.name} ${fmt(forced.pct)}% cr\u00edt.`, title: `AA cr\u00edtico forzado: \u00d7 ${fmt(mult)} (DA\u00d1O CR\u00cdT ${fmt(fullMult)})` });
       if (critical) critChips.push({ kind: 'crit', text: noCrit ? 'CRÍTICO sin daño' : 'CRÍTICO', title: noCrit ? `${noCrit}: los críticos no hacen daño extra` : `× ${fmt(mult)} (DAÑO CRÍT)` });
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : 'No se pudo tirar el ataque');
@@ -2675,7 +2687,7 @@ export default function CombatAbilityUseSection({
     try {
       if (actions) await combatPatchRef.current({ actionsLeft: actions });
       const aaType = type === 'AP' ? 'magic' as const : 'physical' as const;
-      const aaCrit = (type === 'AD' && critOn) || (type === 'AP' && critOn && hasCinderbloom(participant, effectData));
+      const aaCrit = (type === 'AD' && (critOn || !!forcedCrit)) || (type === 'AP' && critOn && hasCinderbloom(participant, effectData));
       let aaMarkBonus = 0;
       let aaMarkType: 'physical' | 'magic' | 'true' | undefined;
       if (target && onTargetBonuses) {
@@ -2697,6 +2709,15 @@ export default function CombatAbilityUseSection({
       }
       const damage = target && onTargetDamage ? await onTargetDamage(target.id, total + aaMarkBonus, { fromAutoAttack: true, damageType: aaMarkType ?? aaType, critical: aaCrit, attackerId: participant.id }) : null;
       if (aaMarkBonus) mainLog.push(`Marca consumida: +${aaMarkBonus} de daño`);
+      // \u00abSi ya era cr\u00edtico\u00bb (Bombardeo inicial): + X% del da\u00f1o del AA (antes de mitigar, ya con el cr\u00edtico) como da\u00f1o verdadero.
+      if (target && damage && forcedCrit?.truePct && onTargetDamage) {
+        const extraTrue = Math.ceil(total * forcedCrit.truePct / 100);
+        if (extraTrue > 0) {
+          const trueHit = await onTargetDamage(target.id, extraTrue, { damageType: 'true', attackerId: participant.id, fromRule: true });
+          mainLog.push(`${forcedCrit.name}: ya era cr\u00edtico \u2192 +${fmt(forcedCrit.truePct)}% de ${fmt(total)} = ${extraTrue} de da\u00f1o verdadero (hacia arriba)`, ...hpLine(trueHit));
+          critChips.push({ kind: 'buff', text: `${forcedCrit.name} +${extraTrue} verdadero`, title: `${fmt(forcedCrit.truePct)}% del da\u00f1o del AA` });
+        }
+      }
       if (target && !damage) headline = `${headline} → ${target.name}`;
       if (target) mainLog.push(...hpLine(damage), ...defenseLines([target.id], stats as Record<string, unknown>, type === 'AP' ? 'magic' : 'physical'));
       // Robo de vida (el AA) + omnivampirismo: cura el % del daño del AA.
@@ -2713,6 +2734,11 @@ export default function CombatAbilityUseSection({
       let kills = damage && damage.before > 0 && damage.after <= 0 && target ? [target.id] : [];
       const shotKills: string[] = [];
       let seed = target && aaAppliesPassive() ? await passiveStatusSeed([target.id], 'AA potenciado', undefined, aaCritical) : undefined;
+      // Carga de \u00abSiguientes AA cr\u00edticos\u00bb (Bombardeo inicial): este AA gasta una (se guarda con el resto de bonus del AA).
+      if (forcedCrit?.chargeSource) {
+        const spent = spendCritCharge(seed?.bonuses ?? participant.bonuses ?? [], forcedCrit.chargeSource, forcedCrit.name);
+        seed = { ...(seed ?? { log: [], chips: [], undos: [] }), bonuses: spent.bonuses, log: [...(seed?.log ?? []), spent.log], chips: [...(seed?.chips ?? []), { kind: 'buff', text: `${forcedCrit.name}: quedan ${spent.left}`, title: 'Cargas de AA cr\u00edtico' }] };
+      }
       // Disparos por sector (p. ej. patas de Urgot): uno listo se dispara al acertar el AA.
       if (target && damage && damage.before > 0 && onBonusesSave) {
         let bonuses = seed?.bonuses ?? participant.bonuses ?? [];
@@ -3003,7 +3029,7 @@ export default function CombatAbilityUseSection({
         }
       }
       if (target) seed = await detonateMarks([target.id], 'aa', undefined, seed);
-      const passive: PassiveResult = target ? await passivesFor('on-hit', [target.id], [...kills, ...shotKills], false, undefined, seed) : { note: '' };
+      const passive: PassiveResult = target ? await passivesFor('on-hit', [target.id], [...kills, ...shotKills], false, undefined, seed, { critical: aaCrit }) : { note: '' };
       if (target) {
         let waveBonuses = seed?.bonuses ?? participant.bonuses ?? [];
         const waveLog: string[] = [];
@@ -3445,7 +3471,9 @@ export default function CombatAbilityUseSection({
     const spend = resolvedSpendKind(ability, row.ownerResource ? { resource: row.ownerResource } : undefined);
     const recast = abilityRecast(participant.bonuses, row.name);
     const toggle = row.ability.mechanics?.toggle ? abilityToggle(participant.bonuses, row.name) : undefined;
-    const cost = spend.kind === 'none' || recast || toggle ? 0 : stackedAbilityCost(parseAbilityCost(ability.cost, row.rank) ?? 0, participant.bonuses, row.name, ability.mechanics?.costStacks);
+    const rawCost = spend.kind === 'none' || recast || toggle ? 0 : stackedAbilityCost(parseAbilityCost(ability.cost, row.rank) ?? 0, participant.bonuses, row.name, ability.mechanics?.costStacks);
+    const rowCostAmp = spend.kind === 'pool' ? abilityCostAmpPct(participant.bonuses) : 0;
+    const cost = rowCostAmp > 0 && rawCost > 0 ? Math.ceil(rawCost * (1 + rowCostAmp / 100) - 1e-9) : rawCost;
     const spendPool = spend.kind === 'none' ? null : currentFor(spend.kind === 'hp' ? 'hp' : 'pool');
     const cdRemaining = player
       ? readCooldown(player.cooldowns, abilityCooldownKey(row.name))

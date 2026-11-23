@@ -1,11 +1,12 @@
 import { logCombat } from './combatConsole';
+import { outOfCombatOk } from './championCombat';
 import type { CombatBonus, CombatParticipant, SourcedEffectInput } from '../../data/combat';
 import { participantChampion } from '../../data/combatSheet';
 import { PLAYERS } from '../../data/players';
 import type { NamedEffectData } from '../../data/namedEffectDescriptions';
 import { equippedItems } from './combatBonuses';
 import { abilityBreakSource, rankValue } from '../../data/abilityMechanics';
-import { activeNamedEffects, fireEffectRules, participantContext, VULNERABLE_PREFIX, poolAmount, rangedFactor, rangedNote, ruleAmount, type EffectCallbacks, type EffectTriggerName } from './effectRules';
+import { activeNamedEffects, fireEffectRules, participantContext, selfHpOk, VULNERABLE_PREFIX, poolAmount, rangedFactor, rangedNote, ruleAmount, type EffectCallbacks, type EffectTriggerName } from './effectRules';
 import type { ResultChip } from './combatResult';
 import { participantAbilities } from './abilityRules';
 import { participantHp, type TargetDamage } from './combatHp';
@@ -94,6 +95,30 @@ export function incomingDamageReductionPct(participant: CombatParticipant, data:
   return Math.max(0, Math.min(100, total));
 }
 
+/**
+ * Resiliencia: \u00abReducci\u00f3n de da\u00f1o\u00bb solo de golpes cr\u00edticos recibidos (\u00edtems y habilidades del que recibe). Reduce el golpe
+ * cr\u00edtico entero (como en el LoL). Varias fuentes: multiplicativas (30% y 20% \u2192 \u00d7 0,7 \u00d7 0,8 = 44% menos); una por efecto.
+ */
+export function incomingCritReduction(participant: CombatParticipant, data: NamedEffectData, level: number): { pct: number; factor: number; names: string[] } {
+  const effects = [...activeNamedEffects(participantItems(participant), data), ...(participantContext(participant, level)?.abilityEffects ?? [])];
+  let factor = 1;
+  const names: string[] = [];
+  const seen = new Set<string>();
+  for (const effect of effects) {
+    if (seen.has(effect.base)) continue;
+    for (const rule of effect.config.rules) {
+      if (rule.kind !== 'damage-reduction' || rule.vs !== 'crit') continue;
+      const pct = Math.max(0, Math.min(100, typeof rule.flat === 'number' ? rule.flat : 0));
+      if (!pct) continue;
+      seen.add(effect.base);
+      factor *= 1 - pct / 100;
+      names.push(`${effect.name} ${pct}%`);
+      break;
+    }
+  }
+  return { pct: Math.round((1 - factor) * 10000) / 100, factor, names };
+}
+
 /** % de daño extra (Mandato) si el objetivo está inmovilizado o marcado. */
 export function itemDamageAmpPct(target: CombatParticipant, data: NamedEffectData, attacker?: CombatParticipant): number {
   if (!isImmobilized(target)) return 0;
@@ -155,23 +180,51 @@ export function damageAmpRules(
   data: NamedEffectData,
   damageType: 'physical' | 'magic' | 'true',
   level: number,
-): { name: string; pct: number; why: string }[] {
+  /** Origen del golpe (\u00abSolo da\u00f1o de\u00bb): habilidad, AA o ninguno (objetos / reglas). */
+  source?: 'ability' | 'attack',
+): { name: string; pct: number; why: string; stacked?: boolean }[] {
   const context = participantContext(attacker, level);
   const effects = [...activeNamedEffects(participantItems(attacker), data), ...(context?.abilityEffects ?? [])];
   const hp = participantHp(target);
   const hpPct = hp && typeof hp.max === 'number' && hp.max > 0 ? (hp.current / hp.max) * 100 : 100;
-  const out: { name: string; pct: number; why: string }[] = [];
+  const out: { name: string; pct: number; why: string; stacked?: boolean }[] = [];
   const seen = new Set<string>();
   for (const effect of effects) {
     if (seen.has(effect.base)) continue;
-    for (const rule of effect.config.rules) {
+    for (const [index, rule] of effect.config.rules.entries()) {
       if (rule.kind !== 'damage-amp') continue;
+      if (rule.ampSource && rule.ampSource !== source) continue;
       if (rule.damageTypes?.length && !rule.damageTypes.includes(damageType)) continue;
       if (rule.targetHpBelowPct != null && !(hpPct < rule.targetHpBelowPct)) continue;
+      if (rule.championTargetsOnly && target.kind !== 'champion' && target.kind !== 'player') continue;
+      if (!outOfCombatOk(rule, context?.ctx.outOfCombatTurns)) continue;
+      if (!selfHpOk(rule, context?.ctx)) continue;
+      // Vida adicional del objetivo (Recuerdos de lord Dominik): +1% cada X (hacia abajo), hasta el tope.
+      if (rule.ampPerTargetBonusHp && rule.ampPerTargetBonusHp > 0) {
+        const bonusHp = Math.max(0, Number(participantContext(target, level)?.ctx.stats.bonus?.hp ?? 0) || 0);
+        const steps = Math.floor(bonusHp / rule.ampPerTargetBonusHp + 1e-9);
+        const pct = rule.ampMaxPct ? Math.min(rule.ampMaxPct, steps) : steps;
+        if (!(pct > 0)) continue;
+        seen.add(effect.base);
+        out.push({ name: effect.name, pct, why: `vida adicional ${Math.round(bonusHp * 100) / 100}${rule.ampMaxPct && steps >= rule.ampMaxPct ? `, m\u00e1x. ${rule.ampMaxPct}%` : ''}`, stacked: true });
+        break;
+      }
+      // Con disparador: cargas del portador (bonus fx:<efecto>:<regla>, amount = % por carga).
+      if (rule.trigger !== 'always') {
+        const marker = (attacker.bonuses ?? []).find(bonus => bonus.source === `fx:${effect.base}:${index}`);
+        const stacks = marker && (marker.turns === undefined || marker.turns > 0) ? Math.max(0, marker.stacks ?? 1) : 0;
+        const per = Number(marker?.amount ?? 0);
+        if (!(stacks > 0) || !(per > 0)) continue;
+        seen.add(effect.base);
+        out.push({ name: effect.name, pct: Math.round(per * stacks * 100) / 100, why: `${stacks} carga${stacks === 1 ? '' : 's'} \u00d7 ${per}%`, stacked: true });
+        break;
+      }
       const pct = context ? ruleAmount(rule, context.ctx) : (rule.flat ?? 0);
       if (!(pct > 0)) continue;
       seen.add(effect.base);
-      out.push({ name: effect.name, pct, why: rule.targetHpBelowPct != null ? `vida ${Math.round(hpPct)}% < ${rule.targetHpBelowPct}%` : 'siempre' });
+      const selfPct = Math.round(context?.ctx.hpPct ?? 100);
+      const selfWhy = rule.hpAbovePct != null ? `tu vida ${selfPct}% > ${rule.hpAbovePct}%` : rule.hpBelowPct != null ? `tu vida ${selfPct}% < ${rule.hpBelowPct}%` : '';
+      out.push({ name: effect.name, pct, why: rule.targetHpBelowPct != null ? `vida ${Math.round(hpPct)}% < ${rule.targetHpBelowPct}%` : selfWhy || 'siempre' });
       break;
     }
   }
@@ -191,11 +244,13 @@ export type ReactiveHooks = {
 
 /** Dispara reglas reactivas (al recibir daño, vida baja, cada turno, al recibir un AA) del portador. */
 export async function fireReactiveItemEffects(
-  trigger: Extract<EffectTriggerName, 'each-turn' | 'hp-below' | 'on-damage-taken' | 'on-attacked' | 'on-ultimate-use' | 'on-enemy-ultimate-use' | 'combat-start' | 'combat-entry' | 'when-ready' | 'on-survived-hit' | 'on-death'>,
+  trigger: Extract<EffectTriggerName, 'each-turn' | 'hp-below' | 'on-damage-taken' | 'on-attacked' | 'on-ultimate-use' | 'on-enemy-ultimate-use' | 'combat-start' | 'combat-entry' | 'when-ready' | 'on-survived-hit' | 'on-death' | 'on-ally-heal-shield'>,
   bearer: CombatParticipant,
   hooks: ReactiveHooks,
   targetIds: string[] = [],
   incomingDamage = 0,
+  /** Tipo y autor del da\u00f1o recibido (\u00abSolo da\u00f1o recibido de...\u00bb). */
+  incoming?: { type?: 'physical' | 'magic' | 'true'; fromId?: string },
 ): Promise<CombatBonus[] | undefined> {
   const items = participantItems(bearer);
   const baseCtx = participantContext(bearer, hooks.level);
@@ -215,10 +270,12 @@ export async function fireReactiveItemEffects(
     callbacks: hooks.callbacks,
     bearer: { id: bearer.id, name: bearer.name },
     incomingDamage,
+    incomingType: incoming?.type,
+    incomingFromId: incoming?.fromId,
   });
   if (result.log.length || result.notes.length || result.manual.length) {
     logCombat({
-      title: trigger === 'each-turn' ? `Pasivas de turno · ${bearer.name}` : trigger === 'on-ultimate-use' ? `R · ${bearer.name}` : `Ítems · ${bearer.name}`,
+      title: trigger === 'each-turn' ? `Pasivas de turno · ${bearer.name}` : trigger === 'on-ultimate-use' ? `R · ${bearer.name}` : trigger === 'on-ally-heal-shield' ? `Cura / escudo a un aliado · ${bearer.name}` : `Ítems · ${bearer.name}`,
       actor: bearer.name,
       lines: [...result.log, ...result.manual.map(text => `${text} (a mano)`)],
     });
@@ -348,13 +405,14 @@ export async function afterDamageTaken(
   damage: TargetDamage,
   amount: number,
   hooks: ReactiveHooks,
-  opts?: { fromAutoAttack?: boolean },
+  opts?: { fromAutoAttack?: boolean; damageType?: 'physical' | 'magic' | 'true'; attackerId?: string },
 ): Promise<CombatBonus[] | undefined> {
   void damage;
-  let bonuses = await fireReactiveItemEffects('on-damage-taken', target, hooks, [], amount);
+  const incoming = { type: opts?.damageType, fromId: opts?.attackerId };
+  let bonuses = await fireReactiveItemEffects('on-damage-taken', target, hooks, [], amount, incoming);
   const current = { ...target, bonuses: bonuses ?? target.bonuses };
   if (opts?.fromAutoAttack) {
-    const moreAa = await fireReactiveItemEffects('on-attacked', current, hooks, [], amount);
+    const moreAa = await fireReactiveItemEffects('on-attacked', current, hooks, [], amount, incoming);
     if (moreAa) {
       bonuses = moreAa;
       current.bonuses = moreAa;

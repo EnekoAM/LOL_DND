@@ -1,6 +1,7 @@
 import type { CombatBonus, CombatParticipant } from '../../data/combat';
 import { findItem, type Item, type PassiveTrigger } from '../../data/items';
 import { damageTargets, type TargetDamageFn } from './combatHp';
+import { burnText, isBurn } from './burns';
 import type { ResultChip } from './combatResult';
 import { emptyStatLine, STAT_COLUMNS, formatStat, type StatKey, type StatLine } from '../calculos/statLine';
 import { withLolStatBonus } from '../../data/lolStatBonus';
@@ -36,6 +37,7 @@ export const chargesText = (name: string, left: number, max: number, recharge?: 
 
 /** "+0,3 Letalidad ×2 · 2 t." */
 export function formatBonus(bonus: CombatBonus): string {
+  if (isBurn(bonus)) return `\u{1F525} ${burnText(bonus)}`;
   // Marcadores de efectos con nombre: «Hoja encantada armada · 5 t.», «CD Hoja encantada · 1 t.».
   if (bonus.stat === 'armed') return `${bonus.label ?? 'Efecto'} armada (siguiente AA)${typeof bonus.turns === 'number' ? ` · ${bonus.turns} t.` : ''}`;
   if (bonus.stat === 'charges') return chargesText(bonus.label ?? 'Cargas', bonus.amount, bonus.maxStacks ?? bonus.amount, bonus.recharge);

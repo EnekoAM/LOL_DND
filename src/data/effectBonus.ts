@@ -39,6 +39,7 @@ export const EFFECT_TRIGGERS = [
   { id: 'when-ready', label: 'Cuando est\u00e9 disponible (sin CD): al empezar el combate y en cuanto acaba el CD' },
   { id: 'on-survived-hit', label: 'Al sobrevivir un golpe' },
   { id: 'on-death', label: 'Al morir' },
+  { id: 'on-ally-heal-shield', label: 'Al curar o escudar a un aliado (campe\u00f3n, no a ti)' },
 ] as const;
 export type EffectTrigger = (typeof EFFECT_TRIGGERS)[number]['id'];
 
@@ -60,12 +61,23 @@ export const EFFECT_RULE_KINDS = [
   { id: 'damage-reduction', label: 'Reducción de daño' },
   { id: 'damage-amp', label: 'Amplifica el daño' },
   { id: 'vulnerable', label: 'Vulnerable (el objetivo recibe +% de da\u00f1o)' },
+  { id: 'burn', label: 'Quemadura (da\u00f1o al empezar cada turno del objetivo)' },
   { id: 'execute', label: 'Ejecutar (vida por debajo de X%)' },
   { id: 'extra-action', label: 'Acción extra' },
+  { id: 'cost-amp', label: 'Coste de habilidades +% (recurso de la barra)' },
+  { id: 'crit-strike', label: 'Siguiente AA cr\u00edtico (% del da\u00f1o cr\u00edtico total)' },
+  { id: 'arm-aa', label: 'Armar el siguiente AA (p. ej. tras no ser visto)' },
 ] as const;
 export type EffectRuleKind = (typeof EFFECT_RULE_KINDS)[number]['id'];
 
 /** Stats de las que puede escalar una fórmula (las «target*» son del objetivo). */
+/**
+ * \u00abRegen. de man\u00e1 base adicional (cada 100%)\u00bb: los \u00edtems guardan la regen. de man\u00e1 en puntos de la app
+ * (N\u00facleo albar / Redenci\u00f3n / Bendici\u00f3n de Mikael: 100% del LoL = 3; Amuleto de las hadas 50% = 1; Incensario 125% = 4).
+ * 3 puntos = 100% de regen. base adicional; con decimales (en el LoL es lineal, no por tramos).
+ */
+export const MANA_REGEN_POINTS_PER_100 = 3;
+
 export const SCALING_STATS = [
   { id: 'baseAd', label: 'AD base' },
   { id: 'ad', label: 'AD total' },
@@ -95,6 +107,12 @@ export const SCALING_STATS = [
   { id: 'enemiesHit', label: 'Enemigos golpeados' },
   { id: 'effectStacks', label: 'Cargas permanentes de este efecto' },
   { id: 'currentMana', label: 'Man\u00e1 actual' },
+  { id: 'bonusManaRegen100', label: 'Regen. de man\u00e1 base adicional (cada 100%)' },
+  { id: 'bonusManaLol', label: 'Man\u00e1 extra (LoL)' },
+  { id: 'moveSpeedLol', label: 'Velocidad de movimiento total (LoL)' },
+  { id: 'bonusAtkSpePct', label: 'Velocidad de ataque extra (%)' },
+  { id: 'atkSpePct', label: 'Velocidad de ataque total (%)' },
+  { id: 'adLol', label: 'AD total (LoL)' },
 ] as const;
 export type ScalingStat = (typeof SCALING_STATS)[number]['id'];
 
@@ -141,8 +159,14 @@ export type EffectRule = {
   statusName?: string;
   /** Veces extra que se aplican los efectos al impactar (kind extra-on-hit). */
   count?: number;
-  /** Umbral de vida (trigger hp-below, o del portador). */
+  /** Umbral de vida (trigger hp-below, o del portador). En reglas \u00abSiempre\u00bb: solo mientras la vida del portador est\u00e9 por debajo de X% (estricto). */
   hpBelowPct?: number;
+  /** Reglas \u00abSiempre\u00bb: solo mientras la vida del portador est\u00e9 por encima de X% (estricto). */
+  hpAbovePct?: number;
+  /** \u00abAl recibir da\u00f1o\u00bb / \u00abAl recibir un AA\u00bb: solo si el da\u00f1o recibido es de estos tipos (vac\u00edo = cualquiera). */
+  takenDamageTypes?: EffectDamageType[];
+  /** \u00abAl recibir da\u00f1o\u00bb / \u00abAl recibir un AA\u00bb: solo si quien hace el da\u00f1o es un campe\u00f3n (player o campe\u00f3n). */
+  takenFromChampionsOnly?: boolean;
   /** Solo si el objetivo está por debajo de este % de vida (execute, estados…). */
   targetHpBelowPct?: number;
   /** Tras hacer daño: cura al portador ese % del daño infligido. */
@@ -150,7 +174,8 @@ export type EffectRule = {
   /** Al recibir daño: recupera (kind mana/heal) este % del daño recibido. */
   fromDamagePct?: number;
   /** Reducción de daño: contra AA o contra todo. */
-  vs?: 'aa' | 'all';
+  /** \u00abReducci\u00f3n de da\u00f1o\u00bb: de todo, solo de AA o solo de golpes cr\u00edticos recibidos (Resiliencia: el golpe entero). */
+  vs?: 'aa' | 'all' | 'crit';
   /** Acción extra (kind extra-action): p. ej. «ability». */
   action?: string;
   /** Dados de daño (p. ej. «4d10+13», «2d2»). Se tiran al aplicar. */
@@ -161,6 +186,8 @@ export type EffectRule = {
   perTargetCounter?: boolean;
   /** El daño aumenta hasta este % según la vida faltante del objetivo (75 = hasta +75 %). */
   missingHpScalePct?: number;
+  /** \u00abEscala con tu vida faltante\u00bb: el valor \u00d7 vida faltante del PORTADOR (vida llena = 0, a 0 de vida = el valor entero). Retribuci\u00f3n. */
+  selfMissingHpScale?: boolean;
   /** Solo se aplica al llegar a máx. stacks (luego se reinician y puede empezar el CD). */
   triggerAtMax?: boolean;
   /** Solo si otra regla del mismo efecto está al máximo de stacks (p. ej. 3er AA de Guinsoo). */
@@ -197,6 +224,28 @@ export type EffectRule = {
   damageAmpPct?: number;
   /** Amplifica el daño: solo estos tipos de daño del portador (vacío = todos). El % es el valor fijo; la vida, «targetHpBelowPct». */
   damageTypes?: EffectDamageType[];
+  /** Amplifica el da\u00f1o: solo el da\u00f1o de habilidades (ability) o de ataques b\u00e1sicos (attack); ausente = todo. */
+  ampSource?: 'ability' | 'attack';
+  /** Amplifica el da\u00f1o seg\u00fan la vida adicional del objetivo: +1% cada X de vida adicional (hacia abajo; Recuerdos de lord Dominik: 2). */
+  ampPerTargetBonusHp?: number;
+  /** Tope del % de ampPerTargetBonusHp (Recuerdos de lord Dominik: 15). */
+  ampMaxPct?: number;
+  /** Condici\u00f3n: solo si el portador lleva X turnos suyos sin combatir con campeones enemigos (Haunt: 2). */
+  outOfCombatTurns?: number;
+  /** \u00abSiguiente AA cr\u00edtico\u00bb: el AA critea con este % del da\u00f1o cr\u00edtico total: \u00d7 (1 + X% \u00d7 (DA\u00d1O CR\u00cdT \u2212 1)). Golpe de escudo de luz: 80. */
+  critDamagePct?: number;
+  /** \u00abSiguiente AA cr\u00edtico\u00bb con otro disparador (p. ej. Al usar la R): cu\u00e1ntos AA siguientes (cargas; duran lo de la regla / efecto). */
+  critCharges?: number;
+  /** \u00abSiguiente AA cr\u00edtico\u00bb: si el AA ya era cr\u00edtico (cr\u00edtico marcado), critea con este % del da\u00f1o cr\u00edtico total (Bombardeo inicial: 100). */
+  critIfCritPct?: number;
+  /** \u00abSiguiente AA cr\u00edtico\u00bb: si ya era cr\u00edtico, + este % del da\u00f1o del AA (antes de mitigar) como da\u00f1o verdadero (Bombardeo inicial: 15). */
+  critIfCritTruePct?: number;
+  /** Cura al portador: lo que sobre por encima de la vida m\u00e1xima pasa a vida temporal durante N turnos. */
+  overhealTempHpTurns?: number;
+  /** Alterna (Yuxtaposici\u00f3n): grupo de la regla; cada disparo aplica solo las del grupo que toca (A, B, A...). */
+  alternate?: 'a' | 'b';
+  /** Nombre del golpe del grupo (Luz / Oscuridad). */
+  alternateName?: string;
   /** Turnos que dura (bonus de stat, estado, ralentización…); vacío = lo del efecto. */
   duration?: number;
   /** Acumulaciones máximas (bonus de stat). */
@@ -213,6 +262,8 @@ export type EffectRule = {
   counterOnly?: boolean;
   /** \u00abAl matar / asistir\u00bb: solo si el derrotado es un campe\u00f3n (player / campe\u00f3n; no NPC, monstruo ni personalizado). */
   championTakedownOnly?: boolean;
+  /** Cura / escudo en \u00e1rea: al aplicarse se eligen en combate los de su bando que alcanza (el portador no va marcado por defecto; nadie = no se aplica). */
+  pickTargets?: boolean;
   /** «Al aplicar control»: solo con inmovilizaciones (aturdir, enraizar, lanzar por los aires, suprimir, dormir, encantar, asustar, provocar...), no ralentizar / silenciar. */
   ccImmobilizeOnly?: boolean;
   /** Con \u00abSolo inmovilizaciones\u00bb: las ralentizaciones tambi\u00e9n cuentan si el portador es cuerpo a cuerpo (Invierno eterno). */
@@ -241,7 +292,7 @@ export type EffectRule = {
 
 export type RuleAppliesTo = 'self' | 'target' | 'area' | 'nearby' | 'allies';
 /** Tipos de regla que por defecto van al objetivo (el resto, al portador). */
-export const TARGET_DEFAULT_KINDS: readonly string[] = ['damage', 'slow', 'status', 'execute', 'vulnerable'];
+export const TARGET_DEFAULT_KINDS: readonly string[] = ['damage', 'slow', 'status', 'execute', 'vulnerable', 'burn'];
 /** A quién puede ir cada tipo de regla (el primero es el de por defecto). */
 export function appliesToOptions(kind: string): { id: RuleAppliesTo; label: string }[] {
   const debuff = [{ id: 'target', label: 'Objetivo' }, { id: 'area', label: 'Objetivo + cercanos' }, { id: 'nearby', label: 'Solo cercanos (no el principal)' }] as const;
@@ -250,7 +301,7 @@ export function appliesToOptions(kind: string): { id: RuleAppliesTo; label: stri
       return [{ id: 'self', label: 'Portador' }, { id: 'allies', label: 'Aliados' }, { id: 'target', label: 'Objetivo (debuff)' }, { id: 'area', label: 'Objetivo + cercanos (debuff)' }, { id: 'nearby', label: 'Solo cercanos (debuff)' }];
     case 'heal': case 'shield': case 'shield-magic': case 'shield-physical': case 'temp-hp':
       return [{ id: 'self', label: 'Portador' }, { id: 'allies', label: 'Aliados' }];
-    case 'damage': case 'slow':
+    case 'damage': case 'slow': case 'burn':
       return [...debuff];
     case 'status':
       return [...debuff, { id: 'self', label: 'Portador' }, { id: 'allies', label: 'Aliados' }];
@@ -310,6 +361,8 @@ export type EffectBonusConfig = {
   perTargetCooldown?: boolean;
   /** Cada AA del portador reduce el CD restante de este efecto en estos turnos (admite decimales: 0.5, 1). */
   cooldownReducedOnAttack?: number;
+  /** Si el AA es cr\u00edtico, reduce el CD estos turnos EN LUGAR de cooldownReducedOnAttack (no se suman; R\u00e1faga: 0.5 / 1). */
+  cooldownReducedOnCrit?: number;
   /** Al usar: máximo de objetivos enemigos (1-20; ausente = sin límite). */
   maxTargets?: number;
   /**
@@ -357,25 +410,26 @@ const label = <T extends { id: string; label: string }>(list: readonly T[], id: 
 export const triggerLabel = (id: string | undefined) => label(EFFECT_TRIGGERS, id);
 export const scalingLabel = (id: string | undefined) => label(SCALING_STATS, id);
 export const damageTypeLabel = (id: string | undefined) => label(DAMAGE_TYPES, id);
-export const statLabel = (key: string | undefined): string => STAT_COLUMNS.find(column => column.key === key)?.title ?? key ?? '';
+export const statLabel = (key: string | undefined): string => key === 'adaptiveForce' ? 'Fuerza adaptativa (LoL)' : STAT_COLUMNS.find(column => column.key === key)?.title ?? key ?? '';
 
 const num = (value: number): string => formatStat(Math.round(value * 1000) / 1000);
 
 /** «100% AD base + 45% AP» (o «5»). */
-export function formulaText(rule: Pick<EffectRule, 'flat' | 'ratios' | 'perLevel' | 'levelFrom' | 'dice' | 'missingHpScalePct'> & Partial<Pick<EffectRule, 'lolScale' | 'kind' | 'stat' | 'lolDice'>>): string {
+export function formulaText(rule: Pick<EffectRule, 'flat' | 'ratios' | 'perLevel' | 'levelFrom' | 'dice' | 'missingHpScalePct'> & Partial<Pick<EffectRule, 'lolScale' | 'kind' | 'stat' | 'lolDice' | 'selfMissingHpScale'>>, opts: { /** \u00ab5% de Vel. de movimiento\u00bb en vez de \u00ab5% Vel. de movimiento\u00bb. */ ofWord?: boolean } = {}): string {
   const parts: string[] = [];
   // Escala LoL: aqu\u00ed solo el valor final (/ 10); el del LoL se ve en el editor.
   const shown = (value: number) => num(lolValue(rule, value));
   if (rule.dice) parts.push(rule.dice);
   if (rule.perLevel?.length) parts.push(`${rule.perLevel.map(shown).join('/')} (por nivel${rule.levelFrom === 'target' ? ' del objetivo' : ''})`);
   else if (rule.flat) parts.push(shown(rule.flat));
-  else if (typeof rule.lolDice === 'number' && Number.isFinite(rule.lolDice) && !rule.dice) {
+  else if (typeof rule.lolDice === 'number' && Number.isFinite(rule.lolDice) && !rule.dice && (rule.lolDice > 0 || !rule.ratios?.length)) {
     const tag = rule.stat === 'ad' || rule.stat === 'ap' ? ` ${rule.stat.toUpperCase()} del LoL` : ' del LoL';
     parts.push(`${num(rule.lolDice)}${tag}`);
   }
-  for (const ratio of rule.ratios ?? []) if (ratio.stat !== 'enemiesHit') parts.push(ratio.stat === 'dealtDamage' ? `${num(ratio.pct)}% del da\u00f1o infligido` : `${num(ratio.pct)}% ${scalingLabel(ratio.stat)}`);
+  for (const ratio of rule.ratios ?? []) if (ratio.stat !== 'enemiesHit') parts.push(ratio.stat === 'dealtDamage' ? `${num(ratio.pct)}% del da\u00f1o infligido` : `${num(ratio.pct)}% ${opts.ofWord ? 'de ' : ''}${scalingLabel(ratio.stat)}`);
   const hitPct = (rule.ratios ?? []).reduce((sum, ratio) => sum + (ratio.stat === 'enemiesHit' ? ratio.pct : 0), 0);
   if (rule.missingHpScalePct) parts.push(`hasta +${num(rule.missingHpScalePct)}% según vida faltante`);
+  if (rule.selfMissingHpScale && parts.length) { const scaled = parts.length > 1 ? `(${parts.join(' + ')})` : parts[0]; parts.length = 0; parts.push(`${scaled} \u00d7 tu vida faltante`); }
   // Enemigos golpeados: multiplica el resto por los enemigos golpeados (x %); sin nada más, el % es el valor por enemigo.
   if (hitPct) { const base = parts.join(' + '); return parts.length ? `(${base}) × enemigos golpeados${hitPct !== 100 ? ` × ${num(hitPct)}%` : ''}` : `${num(hitPct)} por enemigo golpeado`; }
   return parts.join(' + ').replace(/\+ -/g, '− ') || (rule.dice ? rule.dice : '0');
@@ -410,6 +464,7 @@ const TRIGGER_SHORT: Record<EffectTrigger, string> = {
   'when-ready': 'Cuando est\u00e9 disponible (sin CD)',
   'on-survived-hit': 'Al sobrevivir un golpe',
   'on-death': 'Al morir',
+  'on-ally-heal-shield': 'Al curar / escudar a un aliado',
 };
 
 /** Resumen legible de una regla: «Tras habilidad (siguiente AA): +100% AD base físico». */
@@ -421,9 +476,20 @@ export function ruleSummary(rule: EffectRule): string {
   const amount = formulaText(rule);
   let what: string;
   switch (rule.kind) {
-    case 'stat': what = rule.appliesTo === 'target'
-      ? `al objetivo ${amount.startsWith('-') ? amount : `+${amount}`} ${statLabel(rule.stat)}${rule.maxStacks ? ' por stack' : ''}`
-      : `+${amount} ${statLabel(rule.stat)}`; break;
+    case 'stat': {
+      // Con escalados (ratios): la stat primero y luego la f\u00f3rmula \u00ab+Fuerza adaptativa (LoL) = 5% de Velocidad de movimiento total (LoL)\u00bb.
+      const scaled = (rule.ratios ?? []).some(ratio => ratio.stat !== 'enemiesHit' && ratio.pct);
+      if (scaled) {
+        const formula = formulaText(rule, { ofWord: true });
+        const sign = formula.startsWith('-') ? '\u2212' : '+';
+        what = `${rule.appliesTo === 'target' ? 'al objetivo ' : ''}${sign}${statLabel(rule.stat)} = ${formula.replace(/^-/, '')}${rule.maxStacks ? ' por stack' : ''}`;
+        break;
+      }
+      what = rule.appliesTo === 'target'
+        ? `al objetivo ${amount.startsWith('-') ? amount : `+${amount}`} ${statLabel(rule.stat)}${rule.maxStacks ? ' por stack' : ''}`
+        : `+${amount} ${statLabel(rule.stat)}`;
+      break;
+    }
     case 'attack-speed': what = `${rule.appliesTo === 'target' ? 'al objetivo ' : ''}${amount.startsWith('-') ? amount : `+${amount}`}% vel. ataque`; break;
     case 'move-speed': what = `${rule.appliesTo === 'target' ? 'al objetivo ' : ''}${amount.startsWith('-') ? amount : `+${amount}`} velocidad`; break;
     case 'damage': what = `+${amount} ${damageTypeLabel(rule.damageType ?? 'physical')}`; break;
@@ -437,8 +503,12 @@ export function ruleSummary(rule: EffectRule): string {
     case 'status': what = `aplica ${rule.statusName || 'estado'}`; break;
     case 'vigor': what = `+${amount} Vigor`; break;
     case 'extra-on-hit': what = `aplica los efectos de impacto ${rule.count ?? 1} vez${(rule.count ?? 1) === 1 ? '' : 'es'} más`; break;
-    case 'damage-amp': what = `+${amount}% de daño${rule.damageTypes?.length ? ` ${rule.damageTypes.map(type => damageTypeLabel(type)).join(' / ')}` : ''}${rule.targetHpBelowPct != null ? ` si el objetivo tiene menos del ${num(rule.targetHpBelowPct)}% de vida` : ''}`; break;
-    case 'damage-reduction': what = `${amount}% menos de daño${rule.vs === 'aa' ? ' de AA' : rule.vs === 'all' ? ' (todo)' : ''}`; break;
+    case 'damage-amp': what = rule.ampPerTargetBonusHp ? `+1% de da\u00f1o cada ${num(rule.ampPerTargetBonusHp)} de vida adicional del objetivo${rule.ampMaxPct ? ` (m\u00e1x. ${num(rule.ampMaxPct)}%)` : ''}${rule.championTargetsOnly ? ' contra campeones' : ''}` : `+${amount}% de daño${rule.ampSource === 'ability' ? ' de habilidades' : rule.ampSource === 'attack' ? ' de ataques b\u00e1sicos' : ''}${rule.damageTypes?.length ? ` ${rule.damageTypes.map(type => damageTypeLabel(type)).join(' / ')}` : ''}${rule.trigger !== 'always' ? ` por carga (m\u00e1x. ${rule.maxStacks ?? 1})` : ''}${rule.targetHpBelowPct != null ? ` si el objetivo tiene menos del ${num(rule.targetHpBelowPct)}% de vida` : ''}`; break;
+    case 'damage-reduction': what = `${amount}% menos de daño${rule.vs === 'aa' ? ' de AA' : rule.vs === 'crit' ? ' de golpes cr\u00edticos recibidos' : rule.vs === 'all' ? ' (todo)' : ''}`; break;
+    case 'cost-amp': what = `las habilidades cuestan +${amount}% de recurso`; break;
+    case 'arm-aa': what = rule.unseenTurns ? `arma el siguiente AA tras ${num(rule.unseenTurns)} t. sin ser visto (o al estar invisible)` : 'arma el siguiente AA'; break;
+    case 'crit-strike': what = `${(rule.critCharges ?? 1) > 1 ? `siguientes ${num(rule.critCharges ?? 1)} AA cr\u00edticos` : 'siguiente AA cr\u00edtico'} al ${num(rule.critDamagePct ?? 100)}% del da\u00f1o cr\u00edtico total${rule.critIfCritPct ? ` (si ya era cr\u00edtico: ${num(rule.critIfCritPct)}%${rule.critIfCritTruePct ? ` y +${num(rule.critIfCritTruePct)}% del da\u00f1o como verdadero` : ''})` : ''}`; break;
+    case 'burn': what = `quemadura: ${amount} de da\u00f1o ${damageTypeLabel(rule.damageType ?? 'magic')} al empezar cada turno del objetivo (reaplicar renueva)`; break;
     case 'vulnerable': what = `Vulnerable: recibe +${amount}% de da\u00f1o (todas las fuentes)`; break;
     case 'execute': what = `ejecuta si vida < ${num(rule.targetHpBelowPct ?? rule.hpBelowPct ?? 5)}%`; break;
     case 'extra-action': what = `acción extra${rule.action ? ` (${rule.action})` : ''}`; break;
@@ -447,6 +517,15 @@ export function ruleSummary(rule: EffectRule): string {
   const extras = [
     rule.rangedPct != null ? `a distancia ${num(rule.rangedPct)}%` : '',
     rule.championTargetsOnly ? 'solo contra campeones' : '',
+    rule.trigger === 'always' && rule.hpAbovePct != null ? `solo con vida > ${num(rule.hpAbovePct)}%` : '',
+    rule.takenDamageTypes?.length ? `solo da\u00f1o recibido ${rule.takenDamageTypes.map(type => damageTypeLabel(type)).join(' / ')}` : '',
+    rule.takenFromChampionsOnly ? 'solo si viene de un campe\u00f3n' : '',
+    rule.trigger === 'always' && rule.hpBelowPct != null && rule.kind !== 'execute' ? `solo con vida < ${num(rule.hpBelowPct)}%` : '',
+    rule.armedTurnsAfterSeen ? `al ser visto, el AA armado dura ${num(rule.armedTurnsAfterSeen)} t.` : '',
+    rule.pickTargets ? 'en \u00e1rea: se elige a qui\u00e9n al aplicar' : '',
+    rule.overhealTempHpTurns ? `lo que sobre \u2192 vida temporal ${durationText(rule.overhealTempHpTurns)}` : '',
+    rule.alternate ? `alterna: golpe ${rule.alternateName || rule.alternate.toUpperCase()}` : '',
+    rule.outOfCombatTurns ? `solo fuera de combate con campeones enemigos durante ${rule.outOfCombatTurns} t.` : '',
     rule.multiEnemyChampionPct ? `+${num(rule.multiEnemyChampionPct)}% si hay m\u00e1s de un campe\u00f3n enemigo cerca (se pregunta)` : '',
     rule.permanent ? (rule.counterOnly ? 'cargas permanentes: solo contador (no suma stats)' : rule.stackValue ? 'cargas permanentes: suma el valor calculado (ficha)' : 'cargas permanentes (ficha)') : rule.duration ? durationText(rule.duration) : '',
     rule.decays && !rule.permanent ? 'decae hasta 0' : '',
@@ -469,7 +548,7 @@ export function ruleSummary(rule: EffectRule): string {
   const to = rule.appliesTo;
   if (to === 'area') what = `${what.replace(/^al objetivo /, '')} (objetivo + cercanos)`;
   else if (to === 'nearby') what = `${what.replace(/^al objetivo /, '')} (solo cercanos, no el principal)`;
-  else if (to === 'allies') what = `${what.replace(/^al objetivo /, '')} (aliados)`;
+  else if (to === 'allies') what = `${what.replace(/^al objetivo /, '')} (${rule.trigger === 'on-ally-heal-shield' ? 't\u00fa y el aliado curado / escudado' : 'aliados'})`;
   else if (to === 'self' && TARGET_DEFAULT_KINDS.includes(rule.kind)) what = `${what} (al portador)`;
   return `${when}: ${what}${extras.length ? ` (${extras.join(', ')})` : ''}`;
 }
@@ -498,7 +577,9 @@ export function configTimingText(config: EffectBonusConfig): string {
     config.chainOnHit ? 'los secundarios reciben los efectos de impacto' : '',
     config.hitsRequired ? `requiere ${config.hitsRequired} aplicaciones al mismo objetivo en ${config.hitsWindow ?? 1} t.${config.hitsChampionsOnly ? ' (solo campeones)' : ''}` : '',
     config.perTargetCooldown ? 'CD por objetivo (marca)' : '',
-    config.cooldownReducedOnAttack ? `cada AA reduce el CD ${num(config.cooldownReducedOnAttack)} t.` : '',
+    config.cooldownReducedOnAttack || config.cooldownReducedOnCrit
+      ? `cada AA reduce el CD ${num(config.cooldownReducedOnAttack ?? 0)} t.${config.cooldownReducedOnCrit ? ` (${num(config.cooldownReducedOnCrit)} t. si es cr\u00edtico)` : ''}`
+      : '',
     config.maxTargets ? `hasta ${config.maxTargets} objetivos` : '',
     config.charges ? `usos recargables: empieza con ${config.charges.start}, máx. ${config.charges.max}, recarga 1 cada ${config.charges.every} t.${config.charges.perTurn ? ', máx. 1 por turno' : ''}` : '',
     config.oncePerCombat ? '1 vez por combate' : '',
@@ -553,15 +634,22 @@ export function normalizeBonusConfig(raw: unknown): EffectBonusConfig | undefine
     if (typeof r.statusName === 'string' && r.statusName.trim()) rule.statusName = r.statusName.trim();
     if (finite(r.count) && r.count >= 1) rule.count = Math.floor(r.count);
     if (finite(r.hpBelowPct)) rule.hpBelowPct = r.hpBelowPct;
+    if (finite(r.hpAbovePct)) rule.hpAbovePct = r.hpAbovePct;
+    if (Array.isArray(r.takenDamageTypes)) {
+      const taken = [...new Set((r.takenDamageTypes as unknown[]).filter((type): type is EffectDamageType => type === 'physical' || type === 'magic' || type === 'true'))];
+      if (taken.length && taken.length < 3) rule.takenDamageTypes = taken;
+    }
+    if (r.takenFromChampionsOnly === true) rule.takenFromChampionsOnly = true;
     if (finite(r.targetHpBelowPct)) rule.targetHpBelowPct = r.targetHpBelowPct;
     if (finite(r.healFromDealtPct)) rule.healFromDealtPct = r.healFromDealtPct;
     if (finite(r.fromDamagePct)) rule.fromDamagePct = r.fromDamagePct;
-    if (r.vs === 'aa' || r.vs === 'all') rule.vs = r.vs;
+    if (r.vs === 'aa' || r.vs === 'all' || r.vs === 'crit') rule.vs = r.vs;
     if (typeof r.action === 'string' && r.action.trim()) rule.action = r.action.trim();
     if (typeof r.dice === 'string' && /^\s*\d*d\d+(?:[+-]\d+(?:\.\d+)?)?\s*$/i.test(r.dice)) rule.dice = r.dice.replace(/\s+/g, '');
     if (finite(r.everyN) && r.everyN >= 2) rule.everyN = Math.min(99, Math.floor(r.everyN));
     if (r.perTargetCounter === true) rule.perTargetCounter = true;
     if (finite(r.missingHpScalePct)) rule.missingHpScalePct = r.missingHpScalePct;
+    if (r.selfMissingHpScale === true) rule.selfMissingHpScale = true;
     if (r.triggerAtMax === true) rule.triggerAtMax = true;
     if (r.requiresMaxStacks === true) rule.requiresMaxStacks = true;
     if (r.lolScale === true) rule.lolScale = true;
@@ -584,6 +672,23 @@ export function normalizeBonusConfig(raw: unknown): EffectBonusConfig | undefine
       const list = [...new Set((r.damageTypes as unknown[]).filter((type): type is EffectDamageType => type === 'physical' || type === 'magic' || type === 'true'))];
       if (list.length && list.length < 3) rule.damageTypes = list;
     }
+    if (rule.kind === 'damage-amp' && (r.ampSource === 'ability' || r.ampSource === 'attack')) {
+      rule.ampSource = r.ampSource;
+    }
+    if (rule.kind === 'damage-amp' && finite(r.ampPerTargetBonusHp) && r.ampPerTargetBonusHp > 0) rule.ampPerTargetBonusHp = r.ampPerTargetBonusHp;
+    if (rule.kind === 'damage-amp' && finite(r.ampMaxPct) && r.ampMaxPct > 0) rule.ampMaxPct = r.ampMaxPct;
+    if (r.alternate === 'a' || r.alternate === 'b') {
+      rule.alternate = r.alternate;
+      if (typeof r.alternateName === 'string' && r.alternateName.trim()) rule.alternateName = r.alternateName.trim().slice(0, 20);
+    }
+    if (finite(r.critDamagePct) && r.critDamagePct > 0 && rule.kind === 'crit-strike') rule.critDamagePct = Math.min(500, r.critDamagePct);
+    if (finite(r.critCharges) && r.critCharges >= 1 && rule.kind === 'crit-strike') rule.critCharges = Math.min(20, Math.floor(r.critCharges));
+    if (finite(r.critIfCritPct) && r.critIfCritPct > 0 && rule.kind === 'crit-strike') rule.critIfCritPct = Math.min(500, r.critIfCritPct);
+    if (finite(r.critIfCritTruePct) && r.critIfCritTruePct > 0 && rule.kind === 'crit-strike') rule.critIfCritTruePct = Math.min(1000, r.critIfCritTruePct);
+    const overhealTempHpTurns = turns(r.overhealTempHpTurns);
+    if (overhealTempHpTurns && rule.kind === 'heal') rule.overhealTempHpTurns = overhealTempHpTurns;
+    const outOfCombatTurns = turns(r.outOfCombatTurns);
+    if (outOfCombatTurns) rule.outOfCombatTurns = outOfCombatTurns;
     const duration = r.duration === UNTIL_COMBAT_END ? UNTIL_COMBAT_END : turns(r.duration);
     if (duration) rule.duration = duration;
     const maxStacks = finite(r.maxStacks) && r.maxStacks >= 1 ? Math.min(999, Math.floor(r.maxStacks)) : undefined;
@@ -592,6 +697,7 @@ export function normalizeBonusConfig(raw: unknown): EffectBonusConfig | undefine
     if (r.stackValue === true && rule.permanent) rule.stackValue = true;
     if (r.counterOnly === true && rule.permanent) rule.counterOnly = true;
     if (r.championTakedownOnly === true && rule.trigger === 'on-takedown') rule.championTakedownOnly = true;
+    if (r.pickTargets === true && (rule.kind === 'heal' || rule.kind === 'shield' || rule.kind === 'shield-magic' || rule.kind === 'shield-physical')) rule.pickTargets = true;
     if (r.ccImmobilizeOnly === true && rule.trigger === 'on-cc') rule.ccImmobilizeOnly = true;
     if (r.ccSlowIfMelee === true && rule.trigger === 'on-cc' && rule.ccImmobilizeOnly) rule.ccSlowIfMelee = true;
     if (r.championTargetsOnly === true) rule.championTargetsOnly = true;
@@ -619,6 +725,7 @@ export function normalizeBonusConfig(raw: unknown): EffectBonusConfig | undefine
   if (source.abilityDischarge === true) config.abilityDischarge = true;
   if (source.perTargetCooldown === true) config.perTargetCooldown = true;
   if (finite(source.cooldownReducedOnAttack) && source.cooldownReducedOnAttack > 0) config.cooldownReducedOnAttack = Math.min(99, Math.round(source.cooldownReducedOnAttack * 100) / 100);
+  if (finite(source.cooldownReducedOnCrit) && source.cooldownReducedOnCrit > 0) config.cooldownReducedOnCrit = Math.min(99, Math.round(source.cooldownReducedOnCrit * 100) / 100);
   if (finite(source.maxTargets) && source.maxTargets >= 1) config.maxTargets = Math.min(20, Math.floor(source.maxTargets));
   if (finite(source.chainTargets) && source.chainTargets > 1) config.chainTargets = Math.min(10, Math.floor(source.chainTargets));
   if (Array.isArray(source.chainTargetsByLevel) && source.chainTargetsByLevel.length && source.chainTargetsByLevel.every(finite)) config.chainTargetsByLevel = (source.chainTargetsByLevel as number[]).slice(0, 20).map(n => Math.max(1, Math.min(10, Math.floor(n))));
@@ -639,7 +746,7 @@ export function normalizeBonusConfig(raw: unknown): EffectBonusConfig | undefine
 }
 
 /** Estado de una regla que el combate aplica solo (el resto se apunta a mano). */
-export const AUTOMATED_TRIGGERS: readonly EffectTrigger[] = ['always', 'on-attack', 'on-hit', 'after-ability', 'after-use', 'on-ability-hit', 'on-ability-damage', 'on-ability-use', 'on-cc', 'on-deal-any', 'on-deal-physical', 'on-deal-magic', 'on-deal-true', 'on-deal-or-cc', 'on-use', 'on-takedown', 'hp-below', 'on-damage-taken', 'on-attacked', 'each-turn', 'energized-max', 'on-ultimate-use', 'on-enemy-ultimate-use', 'combat-start', 'combat-entry', 'when-ready', 'on-survived-hit', 'on-death'];
+export const AUTOMATED_TRIGGERS: readonly EffectTrigger[] = ['always', 'on-attack', 'on-hit', 'after-ability', 'after-use', 'on-ability-hit', 'on-ability-damage', 'on-ability-use', 'on-cc', 'on-deal-any', 'on-deal-physical', 'on-deal-magic', 'on-deal-true', 'on-deal-or-cc', 'on-use', 'on-takedown', 'hp-below', 'on-damage-taken', 'on-attacked', 'each-turn', 'energized-max', 'on-ultimate-use', 'on-enemy-ultimate-use', 'combat-start', 'combat-entry', 'when-ready', 'on-survived-hit', 'on-death', 'on-ally-heal-shield'];
 
 /**
  * Valores por nivel (1-20): con 20 o m\u00e1s se usan tal cual; con menos (p. ej. 4/5/6/7/8, \u00abseg\u00fan nivel\u00bb del LoL)

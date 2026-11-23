@@ -15,8 +15,8 @@ export const STAT_COLUMNS = [
   { key: 'abSpePct', label: 'Ab haste', title: 'Velocidad de habilidad %' },
   { key: 'lethality', label: 'LETALIDAD', title: 'Letalidad' },
   { key: 'magicPen', label: 'PEN. MÁG.', title: 'Penetración mágica' },
-  { key: 'armorPenPct', label: 'PEN. ARM. %', title: 'Penetración de armadura % (no acumulable: solo cuenta la más alta)' },
-  { key: 'magicPenPct', label: 'PEN. MÁG. %', title: 'Penetración mágica % (no acumulable: solo cuenta la más alta)' },
+  { key: 'armorPenPct', label: 'PEN. ARM. %', title: 'Penetración de armadura % (varias fuentes se multiplican como en el LoL: 1 − (1 − a)(1 − b)…; 35% y 30% → 54,5%)' },
+  { key: 'magicPenPct', label: 'PEN. MÁG. %', title: 'Penetración mágica % (varias fuentes se multiplican como en el LoL: 1 − (1 − a)(1 − b)…; 35% y 30% → 54,5%)' },
   // Solo las dan los ítems (base 0 en todas las tablas de rol, sin escalar). Los % se suman.
   { key: 'healShieldPct', label: 'CUR/ESC %', title: 'Poder de curación y escudos %' },
   { key: 'healShieldReceivedPct', label: 'CUR/ESC REC. %', title: 'Curación y escudos recibidos % (lo que recibe quien lo tiene; también potencia regeneración de vida, robo de vida y omnisucción)' },
@@ -85,7 +85,7 @@ const ITEM_STAT_KEYS: Record<string, StatKey> = {
 };
 
 /** Claves de ítem de las stats que solo dan los ítems; se ofrecen aunque ningún ítem las tenga aún. */
-export const ITEM_ONLY_STAT_KEYS = ['Ab haste basic', 'Ab haste ult', 'Heal & shield %', 'Heal & shield received %', 'Tenacity %', 'Slow resist %', 'Life steal %', 'Omnivamp %', 'Range', 'HP regen', 'Mana regen'] as const;
+export const ITEM_ONLY_STAT_KEYS = ['Adaptive force', 'Ab haste basic', 'Ab haste ult', 'Heal & shield %', 'Heal & shield received %', 'Tenacity %', 'Slow resist %', 'Life steal %', 'Omnivamp %', 'Range', 'HP regen', 'Mana regen'] as const;
 
 /**
  * Stats en % que no se acumulan (como las pasivas únicas del LoL): el total es el valor más alto, no la suma.
@@ -94,6 +94,16 @@ export const NON_STACKING_STAT_KEYS = ['armorPenPct', 'magicPenPct'] as const;
 
 export function isNonStackingKey(key: StatKey): boolean {
   return (NON_STACKING_STAT_KEYS as readonly string[]).includes(key);
+}
+
+/** % de penetración de varias fuentes, como en el LoL: 1 − (1 − a)(1 − b)… (35% y 30% → 54,5%). Hasta 1 decimal. */
+export function combinePenPct(values: number[]): number {
+  let keep = 1;
+  for (const value of values) {
+    if (!Number.isFinite(value) || value <= 0) continue;
+    keep *= 1 - Math.min(100, value) / 100;
+  }
+  return Math.round((1 - keep) * 1000) / 10;
 }
 
 export function emptyStatLine(): StatLine {
@@ -184,7 +194,8 @@ export function sumStatLines(lines: StatLine[]): StatLine {
   const total = emptyStatLine();
   for (const key of STAT_COLUMNS.map(column => column.key)) {
     if (isNonStackingKey(key)) {
-      total[key] = lines.reduce((best, line) => Math.max(best, parseAmount(line[key]).flat), 0);
+      // Pen. %: se combinan multiplicando (no se suman ni cuenta solo la más alta).
+      total[key] = combinePenPct(lines.map(line => parseAmount(line[key]).flat));
       continue;
     }
     total[key] = formatAmount(lines.reduce((sum, line) => addAmounts(sum, parseAmount(line[key])), parseAmount(0)));
@@ -240,7 +251,7 @@ export function formatDefenseStat(value: StatValue): { text: string; exactTitle?
  * 1) % de penetración sobre la defensa exacta: defensa × (1 − pct/100)
  * 2) resta la penetración plana (letalidad o pen. mágica)
  * 3) redondeo al entero más cercano (.5 arriba), nunca por debajo de 0.
- * `pct` es el más alto de los ítems del atacante (no se suman, ver NON_STACKING_STAT_KEYS).
+ * `pct` es el total combinado del atacante: 1 − (1 − a)(1 − b)… (ver combinePenPct).
  */
 export function effectiveDefense(targetExact: StatValue, pct: StatValue = 0, flat: StatValue = 0): number {
   const defense = defenseExact(targetExact) ?? 0;

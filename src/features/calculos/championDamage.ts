@@ -1,6 +1,6 @@
 import { championRoleId, type Ability, type Champion } from '../../data/champions';
 import { findRoleTable } from '../../data/roles';
-import { playerBonusLine, playerTotalLine } from './playerTotals';
+import { playerBonusLine, playerLolStatTotal, playerTotalLine } from './playerTotals';
 import type { StatLine } from './statLine';
 
 /** Champion sheets use their own level/role/equipment, never the party or a player. */
@@ -15,6 +15,8 @@ export function championDamageContext(champion: Champion, extra: StatLine[] = []
   const stats = {
     ...playerTotalLine(sheet, equipment, tableLevel, extra),
     bonus: playerBonusLine(sheet, equipment, extra),
+    /** AD total en n\u00fameros del LoL (escalado \u00abAD total (LoL)\u00bb). */
+    lolTotalAd: playerLolStatTotal('ad', sheet, equipment, tableLevel, extra),
   };
   return { equipment, level, roleId, roleTable, tableLevel, stats };
 }
