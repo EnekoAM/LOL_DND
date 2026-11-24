@@ -3,6 +3,9 @@ import { lolToDice, type LolDiceStat } from '../../data/lolDiceTable';
 import { compactStatText, isStatAmountText } from '../calculos/statLine';
 
 export type ItemDraft = {
+  /** Solo al crear (\u00abA\u00f1adir objeto\u00bb): nombre e imagen. */
+  nombre: string;
+  imagen: string;
   rareza: string;
   coste: string;
   /** Descripcion libre del item. Pasiva / activa, CD, stacks, bonus... ya no se editan aqui (van en Efectos). */
@@ -62,6 +65,8 @@ export function itemToDraft(item: Item): ItemDraft {
     stats[key] = value === undefined || value === 0 ? '' : String(value);
   }
   return {
+    nombre: item.nombre,
+    imagen: item.imagen ?? '',
     rareza: item.rareza,
     coste: typeof item.coste === 'number' ? String(item.coste) : '',
     description: item.description ?? '',
@@ -93,6 +98,7 @@ function parseCost(text: string): number | null {
 export function draftToItemUpdate(draft: ItemDraft, item: Item): ItemUpdate {
   const rareza = draft.rareza.trim();
   if (!rareza) throw new Error('El ítem necesita una rareza');
+  if (rareza.length > 40) throw new Error('La rareza no puede superar 40 caracteres');
 
   const stats: ItemStats = {};
   for (const [key, text] of Object.entries(draft.stats)) {

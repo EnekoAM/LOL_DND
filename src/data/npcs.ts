@@ -108,6 +108,10 @@ export type Npc = {
   stats: NpcStats;
   abilities: NpcAbility[];
   visible: boolean;
+  /** Monstruo grande / \u00e9pico (Sabotaje y reglas \u00abSolo contra monstruos grandes\u00bb). */
+  largeMonster?: boolean;
+  /** Monstruo \u00e9pico (Bar\u00f3n, drag\u00f3n\u2026): reglas \u00abSolo contra monstruos \u00e9picos\u00bb (Sabotaje). Un \u00e9pico tambi\u00e9n cuenta como grande. */
+  epicMonster?: boolean;
   createdAt: string;
   updatedAt?: string;
 };
@@ -180,6 +184,8 @@ function normalize(raw: Npc): Npc {
     stats: raw.stats && typeof raw.stats === 'object' ? raw.stats : {},
     abilities: Array.isArray(raw.abilities) ? raw.abilities.filter(a => a && typeof a.name === 'string') : [],
     visible: raw.visible === true,
+    ...(raw.largeMonster === true ? { largeMonster: true } : {}),
+    ...(raw.epicMonster === true ? { epicMonster: true } : {}),
     createdAt: text(raw.createdAt),
     updatedAt: typeof raw.updatedAt === 'string' ? raw.updatedAt : undefined,
   };

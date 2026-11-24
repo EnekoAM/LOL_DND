@@ -83,6 +83,8 @@ export type DamageApplyOpts = {
   fromRule?: boolean;
   /** Da\u00f1o en el tiempo (Quemadura): si mata, el atacante cuenta como derribo (reglas \u00abAl matar / asistir\u00bb). */
   dot?: boolean;
+  /** Tramo de da\u00f1o diferido (Ignorar el dolor): ya mitigado y amplificado al recibirlo; no se redirige, ni se reduce, ni se vuelve a diferir. */
+  deferred?: boolean;
 };
 export type TargetDamageFn = (targetId: string, amount: DamageAmount, opts?: DamageApplyOpts) => Promise<TargetDamage | null>;
 

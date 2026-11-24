@@ -2,6 +2,7 @@ import { ITEM_ONLY_STAT_KEYS } from '../features/calculos/statLine';
 import { normalizeName } from '../lib/text';
 import type { LootRarity } from './loot';
 import { setPartyGold } from './party';
+import { readAppRole } from './appRole';
 
 /** AD y AP pueden venir como dados ("1d4"); el resto de stats son numéricas. */
 export type StatValue = number | string;
@@ -59,6 +60,8 @@ export type Item = {
   namedEffects?: string[];
   /** Descripcion libre (editor de items). */
   description?: string;
+  /** A\u00f1adido desde la app (bot\u00f3n \u00abA\u00f1adir objeto\u00bb): se puede borrar. */
+  custom?: boolean;
   /** AD / AP del LoL con los que se rellenaron los dados de stats (solo lo muestra el editor). */
   lolStats?: ItemLolStats;
 };
@@ -209,6 +212,41 @@ export async function saveItemUpdate(nombre: string, update: ItemUpdate): Promis
   if (typeof saved.cantidad === 'number') current.cantidad = saved.cantidad;
   hydrateItems([...ITEMS]);
   return current;
+}
+
+const roleHeaders = (): Record<string, string> => (readAppRole() === 'admin' ? { 'X-App-Role': 'admin' } : {});
+
+/** Crea un \u00edtem nuevo (admin) y lo a\u00f1ade al cat\u00e1logo en memoria. */
+export async function createItem(nombre: string, imagen: string, update: ItemUpdate): Promise<Item> {
+  let response: Response;
+  try {
+    response = await fetch('/api/items', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...roleHeaders() },
+      body: JSON.stringify({ ...update, nombre, imagen }),
+    });
+  } catch {
+    throw new Error('No se pudo contactar con la API. Arranca npm run dev:api');
+  }
+  const body: unknown = await response.json().catch(() => null);
+  if (!response.ok) throw new Error(readError(body, `Error ${response.status} al crear el \u00edtem`));
+  if (!body || typeof body !== 'object' || typeof (body as Item).nombre !== 'string') throw new Error('La API no devolvi\u00f3 el \u00edtem creado');
+  const saved = body as Item;
+  hydrateItems([...ITEMS.filter(item => normalizeName(item.nombre) !== normalizeName(saved.nombre)), saved]);
+  return findItem(saved.nombre) ?? saved;
+}
+
+/** Borra un \u00edtem a\u00f1adido desde la app (admin) y lo quita del cat\u00e1logo en memoria. */
+export async function deleteItem(nombre: string): Promise<void> {
+  let response: Response;
+  try {
+    response = await fetch(`/api/items?nombre=${encodeURIComponent(nombre)}`, { method: 'DELETE', headers: roleHeaders() });
+  } catch {
+    throw new Error('No se pudo contactar con la API. Arranca npm run dev:api');
+  }
+  const body: unknown = await response.json().catch(() => null);
+  if (!response.ok) throw new Error(readError(body, `Error ${response.status} al borrar el \u00edtem`));
+  hydrateItems(ITEMS.filter(item => normalizeName(item.nombre) !== normalizeName(nombre)));
 }
 
 /** Gasta la receta en la base y deja el stock en memoria alineado.

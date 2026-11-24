@@ -232,7 +232,28 @@ export function playerTotalLine(
     const value = total[key];
     if (typeof value === 'number' && Number.isFinite(value)) total[key] = Math.round(value);
   }
+  // Velocidad de ataque / de habilidad: cada 100% completo = +1 ataque / habilidad por turno (Attacks / Abilities);
+  // el % se queda entero (escalados) y su resto (mod 100) es la tirada de d100 de la mesa (speedOverflow).
+  for (const [count, pct] of [['atkSpe', 'atkSpePct'], ['abSpe', 'abSpePct']] as const) {
+    const base = total[count];
+    const extraActions = speedOverflow(total[pct]).extra;
+    if (extraActions > 0 && typeof base === 'number' && Number.isFinite(base)) total[count] = base + extraActions;
+  }
   return total;
+}
+
+/** Cada cu\u00e1nto % de velocidad de ataque / de habilidad se gana 1 ataque / habilidad por turno fija. */
+export const SPEED_PCT_PER_ACTION = 100;
+
+/**
+ * Velocidad de ataque / de habilidad (%): extra = acciones fijas por turno (cada 100% completo, ya sumadas en Attacks /
+ * Abilities); chance = el resto (0-99,99): tirando 1d100, si sale menos, +1 ataque / habilidad ese turno.
+ */
+export function speedOverflow(value: StatValue | undefined | null): { pct: number; extra: number; chance: number } {
+  const n = typeof value === 'number' ? value : Number(String(value ?? '').replace(',', '.'));
+  const pct = Number.isFinite(n) ? Math.max(0, n) : 0;
+  const extra = Math.floor(pct / SPEED_PCT_PER_ACTION);
+  return { pct, extra, chance: Math.round((pct - extra * SPEED_PCT_PER_ACTION) * 100) / 100 };
 }
 
 /**

@@ -11,7 +11,7 @@ import { lolToDice } from './lolDiceTable';
 import { withLolStatBonus } from './lolStatBonus';
 import { findItem, type Item } from './items';
 import { emptyStatLine, isStatLineKey, type StatKey, type StatLine } from '../features/calculos/statLine';
-import { namedEffectBonus, type NamedEffectData } from './namedEffectDescriptions';
+import { getNamedEffectData, namedEffectBonus, type NamedEffectData } from './namedEffectDescriptions';
 import { baseNamedEffectId, namedEffectName } from './namedEffects';
 import { PLAYERS, PLAYERS_HYDRATED_EVENT, type PlayerListPatch } from './players';
 import { readStack, readStackValue } from './stacks';
@@ -19,6 +19,9 @@ import { readStack, readStackValue } from './stacks';
 export const EFFECT_STACK_PREFIX = 'effect:';
 /** Clave del contador: id del efecto tal cual (variante incluida: cada variante lleva su contador). */
 export const effectStackKey = (id: string): string => `${EFFECT_STACK_PREFIX}${id}`;
+/** Progreso guardado de \u00abCada N\u00bb en reglas de cargas permanentes (Eternidad: turnos hacia la siguiente carga): effect:<id>#n. */
+export const PERMANENT_PROGRESS_SUFFIX = '#n';
+export const effectProgressKey = (id: string): string => effectStackKey(`${id}${PERMANENT_PROGRESS_SUFFIX}`);
 
 const STAT_KINDS = new Set(['stat', 'attack-speed', 'move-speed']);
 /** ¿Regla de cargas permanentes? (bonus de stat al portador con la casilla marcada). */
@@ -37,6 +40,8 @@ export type PermanentStackEntry = {
   item?: string;
   /** «+0,2 Prob. crítico por carga». */
   perStack: string;
+  /** \u00abCada N\u00bb guardado en la ficha: progreso hacia la siguiente carga (turnos 17/30). */
+  progress?: { value: number; every: number; unit: string };
 };
 
 /** Máx. de cargas de un efecto: el mayor maxStacks de sus reglas permanentes. */
@@ -72,12 +77,16 @@ export function permanentStackEntries(items: Item[], data: NamedEffectData, stac
       const rules = (namedEffectBonus(data, id)?.rules ?? []).filter(isPermanentStackRule);
       if (!rules.length) continue;
       const key = effectStackKey(id);
-      out.set(id, { base: baseNamedEffectId(id), key, name: namedEffectName(id), value: stackValueOf(rules, stacks, key), max: maxOf(rules), equipped: true, item: item.nombre, perStack: perStackText(rules) });
+      const all = namedEffectBonus(data, id)?.rules ?? [];
+      const everyRule = rules.find(rule => rule.everyN && rule.everyN >= 2);
+      const points = all.filter(rule => rule.kind === 'ability-points' && rule.trigger === 'always').reduce((sum, rule) => sum + Math.max(1, Math.floor(rule.flat ?? 1)), 0);
+      const progress = everyRule ? { value: Math.floor(readStackValue(stacks, effectProgressKey(id))) % everyRule.everyN!, every: everyRule.everyN!, unit: everyRule.trigger === 'each-turn' ? 'turnos' : 'activaciones' } : undefined;
+      out.set(id, { base: baseNamedEffectId(id), key, name: namedEffectName(id), value: stackValueOf(rules, stacks, key), max: maxOf(rules), equipped: true, item: item.nombre, perStack: `${perStackText(rules)}${points ? ` \u00b7 al m\u00e1ximo: +${points} punto${points === 1 ? '' : 's'} de habilidad` : ''}`, ...(progress ? { progress } : {}) });
     }
   }
   // Cargas guardadas sin regla todavía (migradas) o sin el ítem: se enseñan igual; sin regla no suman.
   for (const [key, value] of Object.entries(stacks ?? {})) {
-    if (!key.startsWith(EFFECT_STACK_PREFIX) || !(value > 0)) continue;
+    if (!key.startsWith(EFFECT_STACK_PREFIX) || key.endsWith(PERMANENT_PROGRESS_SUFFIX) || !(value > 0)) continue;
     const id = key.slice(EFFECT_STACK_PREFIX.length);
     if (out.has(id)) continue;
     const rules = (namedEffectBonus(data, id)?.rules ?? []).filter(isPermanentStackRule);
@@ -183,6 +192,32 @@ export function itemPermanentStackLines(
 
 export function itemHasPermanentStacks(item: Item | undefined, data: NamedEffectData): boolean {
   return !!item && (item.namedEffects ?? []).some(id => (namedEffectBonus(data, id)?.rules ?? []).some(isPermanentStackRule));
+}
+
+/**
+ * Puntos de habilidad extra de su equipo: reglas \u00abPuntos de habilidad extra\u00bb (\u00abSiempre\u00bb) de los efectos de los \u00edtems equipados;
+ * con \u00abRequiere el m\u00e1ximo\u00bb, solo si las cargas permanentes de ese efecto (ficha) est\u00e1n al m\u00e1ximo (Eternidad: 10/10). Igual que el servidor.
+ */
+export function bonusAbilityPoints(equipment: string[] | undefined, stacks: Record<string, number> | undefined, data: NamedEffectData = getNamedEffectData()): number {
+  let total = 0;
+  const seen = new Set<string>();
+  for (const name of equipment ?? []) {
+    const item = findItem(name);
+    for (const id of item?.namedEffects ?? []) {
+      if (seen.has(id)) continue;
+      seen.add(id);
+      const rules = namedEffectBonus(data, id)?.rules ?? [];
+      for (const rule of rules) {
+        if (rule.kind !== 'ability-points' || rule.trigger !== 'always') continue;
+        if (rule.requiresMaxStacks) {
+          const max = maxOf(rules.filter(isPermanentStackRule));
+          if (!max || readStack(stacks, effectStackKey(id)) < max) continue;
+        }
+        total += Math.max(1, Math.floor(rule.flat ?? 1));
+      }
+    }
+  }
+  return Math.min(20, total);
 }
 
 /** Últimos valores escritos (hasta que vuelva la lista de players), para no leer un contador viejo entre dos AA seguidos. */

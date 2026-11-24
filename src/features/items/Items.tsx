@@ -8,6 +8,8 @@ import ItemDetailModal from './ItemDetailModal';
 import ItemFilters from './ItemFilters';
 import NamedEffectsTable from './NamedEffectsTable';
 import { namedEffectOnHit, useNamedEffectDescriptions } from '../../data/namedEffectDescriptions';
+import { useCanEdit } from '../../data/appRoleContext';
+import { blankItem } from './ItemDetailModal';
 import './Items.css';
 
 const Items = () => {
@@ -16,6 +18,8 @@ const Items = () => {
   const [selectedName, setSelectedName] = useState<string | null>(null);
   const [page, setPage] = useState(1);
   const [revision, setRevision] = useState(0);
+  const [creating, setCreating] = useState(false);
+  const canEdit = useCanEdit();
   // Cambios guardados en otra pestaña (stock, definición o equipo de un jugador).
   const liveRevision = useLiveRevision('items', 'players');
 
@@ -65,6 +69,13 @@ const Items = () => {
   return (
     <div className="items-root">
       {tabs}
+      {canEdit && (
+        <div style={{ display: 'flex', justifyContent: 'flex-end', margin: '0 0 8px' }}>
+          <button type="button" className="item-edit__btn" onClick={() => setCreating(true)} title={'Crear un \u00edtem nuevo (prism\u00e1ticos u otros tipos)'}>
+            {'+ A\u00f1adir objeto'}
+          </button>
+        </div>
+      )}
       <ItemFilters filters={filters} resultCount={visibleItems.length} onChange={updateFilters} />
 
       <Pagination page={page} total={visibleItems.length} onChange={setPage} />
@@ -83,6 +94,16 @@ const Items = () => {
           item={selectedItem}
           onClose={closeModal}
           onSaved={handleSaved}
+          onDeleted={() => { setSelectedName(null); handleSaved(); }}
+        />
+      )}
+      {creating && (
+        <ItemDetailModal
+          key="__new-item__"
+          item={blankItem()}
+          creating
+          onClose={() => setCreating(false)}
+          onSaved={saved => { setCreating(false); handleSaved(); setSelectedName(saved.nombre); }}
         />
       )}
     </div>

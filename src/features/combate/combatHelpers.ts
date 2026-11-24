@@ -60,6 +60,7 @@ export function effectIcon(name: string): string {
     enraizado: '🌿',
     cegado: '👁',
     invisible: '👻',
+    fantasmal: '🌫',
     escudo: '🛡',
     sangrado: '🩸',
     'heridas graves': '💔',
@@ -81,7 +82,7 @@ export function effectToneClass(name: string): string {
   if (key === 'mr reducido') return 'combat-effect--blue';
   if (key === 'ac reducido') return 'combat-effect--amber';
   if (key === 'envenenado' || key === 'enraizado') return 'combat-effect--green';
-  if (key === 'escudo' || key === 'invisible') return 'combat-effect--silver';
+  if (key === 'escudo' || key === 'invisible' || key === 'fantasmal') return 'combat-effect--silver';
   return '';
 }
 

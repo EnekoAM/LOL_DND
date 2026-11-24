@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import type { CombatBonus, CombatParticipant, SourcedEffectInput } from '../../data/combat';
 import { bonusValue, firePassives, formatBonus, equippedItems, newBonusId, type PassiveResult } from './combatBonuses';
 import { useNamedEffectDescriptions } from '../../data/namedEffectDescriptions';
-import { alternateStatus, ALT_PREFIX, armAfterAbility, bearerEffects, chargeStatus, outOfCombatStatus, itemRulePlan, rangeInfo, vigorChainTargets, activeNamedEffects, combatExtraLines, fireEffectRules, hasVigorItem, participantContext, participantSpeed, targetMarks, vampHeal, vigorEffects, type EffectCallbacks } from './effectRules';
+import { alternateStatus, ALT_PREFIX, armAfterAbility, bearerEffects, chargeStatus, outOfCombatStatus, itemRulePlan, rangeInfo, vigorChainTargets, activeNamedEffects, combatExtraLines, fireEffectRules, itemEffectLockTurns, hasVigorItem, participantContext, participantSpeed, targetMarks, vampHeal, vigorEffects, type EffectCallbacks } from './effectRules';
 import { VIGOR_MAX, VIGOR_PER_MOVE_DEFAULT } from '../../data/combat';
 import { cx } from '../../lib/cx';
 import { participantChampion, participantNpc } from '../../data/combatSheet';
@@ -28,9 +28,10 @@ import { championPool } from './CombatAbilityUseSection';
 import { resolvedSpendKind } from './combatAbilityUse';
 import { kindTag } from './combatHelpers';
 import { adjustMarker, bumpCounter, heldTargetMarks, isPerTargetMarker, markOptions } from './targetMarks';
-import { isChampionCombatMarker } from './championCombat';
+import { isHiddenCombatMarker } from './championCombat';
 import { itemActiveDamage, itemHasActiveText, itemIsUsable, itemUseHeadline, itemUseTiming, rollItemDamage, type ItemDamageRoll } from './combatItemUse';
 import { canSeeHp, damageTargets, participantHp, targetHpLine, type TargetDamageFn } from './combatHp';
+import { actionLimitsFor, withFixedAttacks } from './combatActions';
 import { applyScaledMr } from '../../data/combatTraits';
 import CombatTargetPicker from './CombatTargetPicker';
 import CombatManualDamage from './CombatManualDamage';
@@ -249,7 +250,12 @@ export default function CombatSheetView({
   };
   /** Ítem con activa usable: config del ítem (CD / duración / daño) o reglas «Al usar» / «Tras usar». */
   const itemUsable = (item: Item | undefined): boolean => !!item && (itemIsUsable(item) || itemRulePlan(item, effectData).authoritative);
-  const itemCd = (name: string): number => readCooldown(player ? player.cooldowns : participant.cooldowns, itemCooldownKey(name));
+  // CD del \u00edtem: el guardado al usarlo y el de sus efectos activos en el combate (CD que empieza al gastar el AA potenciado / ya armado).
+  const itemCd = (name: string): number => {
+    const stored = readCooldown(player ? player.cooldowns : participant.cooldowns, itemCooldownKey(name));
+    const item = findItem(name);
+    return item ? Math.max(stored, itemEffectLockTurns(item, effectData, participant.bonuses)) : stored;
+  };
   const withItemPassive = (use: ItemUse, passive: PassiveResult): ItemUse => {
     const previous = use.undo;
     const undoPassive = passive.undo;
@@ -372,9 +378,45 @@ export default function CombatSheetView({
     await onCombatPatch({ movementUsed: nextMoved || undefined, ...(gain ? { vigor: nextVigor || undefined } : {}) });
     setMoveInput('');
     const left = Math.max(0, speed - nextMoved);
+    // Reglas \u00abAl moverse\u00bb (Naufragador: Impulso): con las casillas restadas y su Velocidad (escalado \u00ab% de su Velocidad movido\u00bb).
+    const moveNotes: string[] = [];
+    let prevBonuses: CombatBonus[] | null = null;
+    // Casillas gastadas de verdad en este registro (devolver con +1 / \u21ba no suma Impulso ni lo quita).
+    const spent = Math.max(0, nextMoved - moved);
+    const moveEffects = spent > 0 && vigorBase && onBonusesSave
+      ? bearerEffects(vigorBase, effectData).filter(effect => effect.config.rules.some(rule => rule.trigger === 'on-move'))
+      : [];
+    if (moveEffects.length && vigorBase && onBonusesSave) {
+      try {
+        const before = participant.bonuses ?? [];
+        const result = await fireEffectRules({
+          trigger: 'on-move',
+          effects: moveEffects,
+          ctx: { ...vigorBase.ctx, movedSquares: spent, moveSpeed: speed },
+          bonuses: before,
+          targetIds: [],
+          participants,
+          level,
+          callbacks: { onTargetDamage, onTargetBonuses, onApplySourcedEffect: (ids, input) => onApplySourcedEffect(ids, input), onSelfPool: onPoolChange },
+          bearer: { id: participant.id, name: participant.name },
+        });
+        if (result.changed) {
+          await onBonusesSave(result.bonuses);
+          prevBonuses = before;
+        }
+        moveNotes.push(...result.notes, ...result.manual.map(text => `a mano: ${text}`));
+      } catch (caught) {
+        setItemError(caught instanceof Error ? caught.message : 'No se pudieron aplicar las reglas \u00abAl moverse\u00bb');
+      }
+    }
     setItemUse({
-      headline: `Movimiento ${squares > 0 ? '−' : '+'}${Math.abs(squares)} casilla${Math.abs(squares) === 1 ? '' : 's'} · quedan ${left}/${speed}${gain ? ` · Vigor ${vigorValue}→${nextVigor}/${VIGOR_MAX}` : ''}`,
-      undo: () => { void Promise.resolve(onCombatPatch(prev)).finally(() => setItemUse(null)); },
+      headline: `Movimiento ${squares > 0 ? '−' : '+'}${Math.abs(squares)} casilla${Math.abs(squares) === 1 ? '' : 's'} · quedan ${left}/${speed}${gain ? ` · Vigor ${vigorValue}→${nextVigor}/${VIGOR_MAX}` : ''}${moveNotes.length ? ` · ${moveNotes.join(' · ')}` : ''}`,
+      undo: () => {
+        void (async () => {
+          await onCombatPatch(prev);
+          if (prevBonuses && onBonusesSave) await onBonusesSave(prevBonuses);
+        })().finally(() => setItemUse(null));
+      },
     });
   };
   /** Aplica las reglas «Vigor al máximo» (botón manual) y vacía el contador de Vigor del participante. */
@@ -531,6 +573,17 @@ export default function CombatSheetView({
           onTargetPool,
           pickAllies: askAllies,
           onPermanentStack: permanentStackSaver(participant, onPlayerChange),
+          // \u00abAcci\u00f3n extra\u00bb al usar (Hidra tit\u00e1nica: reinicia el AA = +1 AA este turno). Deshacer lo devuelve.
+          onGrantAction: async (kind, amount) => {
+            const limits = withFixedAttacks(actionLimitsFor(player, champion, npc, level, extra, { bonuses: participant.bonuses }), participant.bonuses);
+            const extraBefore = participant.actionsExtra?.[kind] ?? 0;
+            const leftBefore = participant.actionsLeft?.[kind] ?? ((limits[kind] ?? 0) + extraBefore);
+            const save = (left: number, extraCount: number) => (onActionsSave
+              ? onActionsSave(kind, Math.max(0, Math.min(99, left)), Math.max(0, Math.min(99, extraCount)))
+              : Promise.resolve(onCombatPatch({ actionsLeft: { ...actionsAfter, [kind]: left }, actionsExtra: { ...participant.actionsExtra, [kind]: extraCount } })));
+            await save(leftBefore + amount, extraBefore + amount);
+            ruleUndos.push(async () => { await save(leftBefore, extraBefore); });
+          },
         };
         const useEffects = activeNamedEffects([item], effectData);
         const result = await fireEffectRules({
@@ -857,7 +910,7 @@ export default function CombatSheetView({
                     <button type="button" className="combat-bonus__btn" disabled={markBusy || !markPick} aria-label="Poner marca" onClick={addMark}>✓</button>
                   </span>
                 )}
-                {bonuses.filter(bonus => (bonus.stat !== 'charges' || bonus.source?.startsWith('charges:ability:')) && !isPerTargetMarker(bonus) && !isChampionCombatMarker(bonus) && !(bonus.source ?? '').startsWith(ALT_PREFIX)).map(bonus => (
+                {bonuses.filter(bonus => (bonus.stat !== 'charges' || bonus.source?.startsWith('charges:ability:')) && !isPerTargetMarker(bonus) && !isHiddenCombatMarker(bonus) && !(bonus.source ?? '').startsWith(ALT_PREFIX)).map(bonus => (
                   <span key={bonus.id} className="combat-bonus" title={bonus.source?.startsWith('item:') ? `Pasiva de ${bonus.source.slice(5)}` : /^(charges|stacks|buff|buffstat):ability:/.test(bonus.source ?? '') ? `Habilidad ${bonus.label ?? ''}`.trim() : 'Bonus manual'}>
                     {bonus.label && <span className="combat-bonus__src">{bonus.label}</span>}
                     <span>{formatBonus(bonus)}</span>
@@ -1039,6 +1092,7 @@ export default function CombatSheetView({
                     onKeyDown={e => { if (e.key === 'Enter') void registerMove(Number(moveInput)); }}
                   />
                   <button type="button" className="combat-btn combat-btn--small" disabled={!(Number(moveInput) > 0)} onClick={() => void registerMove(Number(moveInput))}>Restar</button>
+                  <button type="button" className="combat-btn combat-btn--small" disabled={moved >= speed} title="Gasta 1 casilla" onClick={() => void registerMove(1)}>−1</button>
                   <button type="button" className="combat-btn combat-btn--small" disabled={moved === 0} title="Devuelve 1 casilla" onClick={() => void registerMove(-1)}>+1</button>
                   <button type="button" className="combat-btn combat-btn--small" disabled={moved === 0} title="Recupera todo el movimiento" onClick={() => void onCombatPatch({ movementUsed: undefined })}>↺</button>
                 </>

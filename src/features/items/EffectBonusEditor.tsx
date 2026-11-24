@@ -150,8 +150,11 @@ const H = {
   triggerAtMax: 'Solo se aplica al llegar al m\u00e1ximo de acumulaciones; luego se reinicia.',
   perTargetCounter: 'El contador (cada N / acumulaciones) va por separado para cada objetivo.',
   everyN: 'Solo se aplica una de cada N veces que se cumple el \u00abCu\u00e1ndo\u00bb.',
-  requiresMax: 'Solo se aplica si otra regla de este efecto est\u00e1 al m\u00e1ximo de acumulaciones (3.er AA de Guinsoo).',
+  requiresMax: 'Solo se aplica si otra regla de este efecto ya estaba al m\u00e1ximo de acumulaciones antes de este disparo (Guinsoo: las cargas fantasma empiezan con las 4 de velocidad ya puestas).',
+  counterTurns: 'Las cargas del contador (\u00abSolo 1 de cada N\u00bb / \u00abSolo al llegar al m\u00e1ximo\u00bb) duran N turnos y se renuevan al sumar una; si caducan, vuelve a 0 (cargas fantasma de Guinsoo: 2 t.).',
   delay: 'El efecto se aplica dentro de N turnos en vez de al momento.',
+  dealtPct: 'Con \u00abAl infligir da\u00f1o\u00bb: las reglas del efecto solo se aplican cuando el portador ha hecho al MISMO objetivo da\u00f1o acumulado \u2265 X% de su vida m\u00e1xima dentro de la ventana (Asaltatormentas: 25% en 2 t.). Se suma el da\u00f1o de cada golpe (ya con reducciones; con escudos). Al llegar: se aplican las reglas a ese objetivo y empieza el CD; en CD no acumula.',
+  dealtPctWindow: 'Turnos que dura el contador en el objetivo desde el primer golpe (baja al empezar el turno del objetivo). 2 = 2,5 s del LoL.',
   half: 'Pasados N turnos el escudo baja a la mitad.',
   bounceStacks: 'Cargas del golpe (Eco de Luden: 6). La primera es para el objetivo principal; cada una de las dem\u00e1s golpea a un enemigo adicional con el mismo da\u00f1o. En combate se eligen los adicionales (hasta cargas - 1); las que se queden sin objetivo suman da\u00f1o al principal.',
   bounceLeftover: 'Por cada carga que no encuentra enemigo adicional, el principal recibe este % de da\u00f1o extra (Eco de Luden: 20). Ej.: 6 cargas y 2 adicionales elegidos = 3 sobrantes = +60% al principal.',
@@ -216,8 +219,8 @@ const RuleCard = ({ rule, index, config, onChange, onRemove, onMoveUp, onMoveDow
   const range = rangeModeOf(rule);
   const options = appliesToOptions(rule.kind);
   const formula = FORMULA_KINDS.includes(rule.kind) || show('flat') || show('ratios') || show('perLevel');
-  const stacksUsed = [rule.maxStacks, rule.permanent, rule.counterOnly, rule.stacksPerTrigger, rule.triggerAtMax, rule.perTargetCounter, rule.everyN, rule.requiresMaxStacks].filter(hasValue).length;
-  const advancedUsed = [rule.delayTurns, rule.unseenTurns, rule.armedTurnsAfterSeen, rule.damageAmpPct, rule.critPotencyPct, rule.note].filter(hasValue).length;
+  const stacksUsed = [rule.maxStacks, rule.permanent, rule.counterOnly, rule.stacksPerTrigger, rule.triggerAtMax, rule.perTargetCounter, rule.everyN, rule.requiresMaxStacks, rule.counterTurns].filter(hasValue).length;
+  const advancedUsed = [rule.delayTurns, rule.delayDeathArea, rule.unseenTurns, rule.armedTurnsAfterSeen, rule.damageAmpPct, rule.critPotencyPct, rule.note].filter(hasValue).length;
   const warnings = ruleWarnings(rule, config, kindLabel(rule.kind));
   // AD / AP del LoL -> dados d6 (1d6 cada 15 AD / 20 AP) (Bonus de stat AD / AP y da\u00f1o).
   const lolStat = lolDiceStatOfRule(rule);
@@ -278,6 +281,18 @@ const RuleCard = ({ rule, index, config, onChange, onRemove, onMoveUp, onMoveDow
             {show('championTakedownOnly') && <Check label={'Solo derribos de campeones'} help={H.championTakedownOnly} checked={!!rule.championTakedownOnly} onChange={checked => set({ championTakedownOnly: checked || undefined })} />}
             {show('ccImmobilizeOnly') && <Check label={'Solo inmovilizaciones (no ralentizar / silenciar)'} help={H.ccImmobilizeOnly} checked={!!rule.ccImmobilizeOnly} onChange={checked => set({ ccImmobilizeOnly: checked || undefined })} />}
             {show('ccSlowIfMelee') && (rule.ccImmobilizeOnly || rule.ccSlowIfMelee) && <Check label={'...o ralentizar si el portador es cuerpo a cuerpo'} help={H.ccSlowIfMelee} checked={!!rule.ccSlowIfMelee} onChange={checked => set({ ccSlowIfMelee: checked || undefined })} />}
+            {show('dealtDamageTypes') && (
+              <Field label={'Tipo de da\u00f1o infligido (ninguno o todos = cualquiera)'} help={rule.trigger === 'on-ability-damage' ? 'Solo salta si la habilidad hace da\u00f1o de los tipos marcados (Putrefacci\u00f3n vil: solo m\u00e1gico).' : rule.trigger === 'on-deal-or-cc' ? 'Solo salta con da\u00f1o de los tipos marcados; aplicar control salta siempre.' : 'Solo salta con da\u00f1o de los tipos marcados (p. ej. Heridas graves f\u00edsico: solo F\u00edsico).'} wide>
+                <span className="bx-checks">
+                  {DAMAGE_TYPES.map(type => (
+                    <label key={type.id}>
+                      <input type="checkbox" checked={!!rule.dealtDamageTypes?.includes(type.id)} onChange={e => { const list = (rule.dealtDamageTypes ?? []).filter(entry => entry !== type.id); const next = e.target.checked ? [...list, type.id] : list; set({ dealtDamageTypes: next.length ? next : undefined }); }} />
+                      {` ${type.label}`}
+                    </label>
+                  ))}
+                </span>
+              </Field>
+            )}
             {show('takenDamageTypes') && (
               <Field label={'Solo da\u00f1o recibido de (ninguno = cualquiera)'} help={H.takenTypes} wide>
                 <span className="bx-checks">
@@ -290,7 +305,13 @@ const RuleCard = ({ rule, index, config, onChange, onRemove, onMoveUp, onMoveDow
                 </span>
               </Field>
             )}
-            {show('takenFromChampionsOnly') && <Check label={'Solo da\u00f1o recibido de campeones'} help={H.takenChampions} checked={!!rule.takenFromChampionsOnly} onChange={checked => set({ takenFromChampionsOnly: checked || undefined })} />}
+            {show('takenFromChampionsOnly') && <Check label={rule.trigger === 'on-cc-taken' ? 'Solo control de campeones' : 'Solo da\u00f1o recibido de campeones'} help={rule.trigger === 'on-cc-taken' ? 'Solo si quien aplica el control es un campe\u00f3n (player o campe\u00f3n). Si el control se pone a mano sin autor, pregunta.' : H.takenChampions} checked={!!rule.takenFromChampionsOnly} onChange={checked => set({ takenFromChampionsOnly: checked || undefined })} />}
+            {show('eachDamagedTarget') && <Check label={'A cada objetivo da\u00f1ado por la habilidad'} help={'Por defecto \u00abAl infligir da\u00f1o con una habilidad\u00bb se aplica una vez, al primer objetivo. Marcado: a cada objetivo da\u00f1ado por ese uso, una vez cada uno (el mismo uso no repite; otro uso s\u00ed). Los filtros de objetivo (solo campeones\u2026) miran a cada uno.'} checked={!!rule.eachDamagedTarget} onChange={checked => set({ eachDamagedTarget: checked || undefined })} />}
+            {show('basicAttackOnly') && <Check label={'Solo ataques b\u00e1sicos'} help={'No se aplica con habilidades que aplican efectos de impacto; s\u00ed con AA (y Golpe fantasma lo repite).'} checked={!!rule.basicAttackOnly} onChange={checked => set({ basicAttackOnly: checked || undefined })} />}
+            {show('dealItemDamage') && <Check label={'Tambi\u00e9n con da\u00f1o de \u00edtems'} help={'\u00abAl infligir da\u00f1o\u00bb salta tambi\u00e9n con el da\u00f1o de efectos de \u00edtems (quemaduras, golpes extra...), no solo con AA y habilidades (Colmillo de serpiente).'} checked={!!rule.dealItemDamage} onChange={checked => set({ dealItemDamage: checked || undefined })} />}
+            {show('championOrEpicOnly') && <Check label={'Solo campeones o monstruos \u00e9picos'} help={'Solo salta contra un campe\u00f3n (o player) o un NPC marcado \u00abMonstruo \u00e9pico\u00bb. Con \u00abAl infligir da\u00f1o con una habilidad\u00bb mira todos los da\u00f1ados y golpea una vez al primero que valga. Si no hay ninguno, ni salta ni gasta el CD (Carga moldeada).'} checked={!!rule.championOrEpicOnly} onChange={checked => set({ championOrEpicOnly: checked || undefined })} />}
+            {show('epicMonstersOnly') && <Check label={'Solo contra monstruos \u00e9picos'} help={'Solo salta si el objetivo es un NPC monstruo marcado como \u00abMonstruo \u00e9pico\u00bb (en su ficha). Contra otro objetivo no hace nada ni gasta el AA armado (Sabotaje).'} checked={!!rule.epicMonstersOnly} onChange={checked => set({ epicMonstersOnly: checked || undefined })} />}
+            {show('largeMonstersOnly') && <Check label={'Solo contra monstruos grandes'} help={'Solo salta si el objetivo es un NPC monstruo marcado como \u00abMonstruo grande\u00bb o \u00abMonstruo \u00e9pico\u00bb (en su ficha). Contra otro objetivo no hace nada ni gasta el AA armado (Sabotaje).'} checked={!!rule.largeMonstersOnly} onChange={checked => set({ largeMonstersOnly: checked || undefined })} />}
             {show('championTargetsOnly') && <Check label={'Solo si el objetivo es un campe\u00f3n'} help={H.championTargetsOnly} checked={!!rule.championTargetsOnly} onChange={checked => set({ championTargetsOnly: checked || undefined })} />}
             {show('alternate') && (
               <Field label={'Alterna (golpe A / B)'} help={H.alternate}>
@@ -308,6 +329,19 @@ const RuleCard = ({ rule, index, config, onChange, onRemove, onMoveUp, onMoveDow
             )}
             {show('hpBelowPct') && <NumberField label={'Vida del portador por debajo de (%)'} help={H.hpBelow} value={rule.hpBelowPct} onChange={hpBelowPct => set({ hpBelowPct })} placeholder="30" />}
             {show('hpAbovePct') && <NumberField label={'Vida del portador por encima de (%)'} help={H.hpAbove} value={rule.hpAbovePct} onChange={hpAbovePct => set({ hpAbovePct })} placeholder="50" />}
+            {show('noDamageTurns') && <NumberField label={'Sin recibir da\u00f1o en N turnos (campeones)'} help={'Condici\u00f3n: la regla solo vale si el portador lleva al menos N turnos suyos sin recibir da\u00f1o de campeones / players (o da\u00f1o sin atacante, como el da\u00f1o a mano). Los turnos se cuentan al empezar cada turno suyo, como las duraciones; al empezar el combate cuenta como sin da\u00f1o. Del LoL: segundos \u00f7 2 hacia arriba (Coraz\u00f3n de Warmog: 8 s \u2192 4). Vac\u00edo = sin condici\u00f3n.'} step="1" placeholder="4" value={rule.noDamageTurns} onChange={noDamageTurns => set({ noDamageTurns: noDamageTurns && noDamageTurns >= 1 ? Math.min(99, Math.round(noDamageTurns)) : undefined, ...(noDamageTurns && noDamageTurns >= 1 ? {} : { noDamageTurnsNonChampion: undefined }) })} />}
+            {show('noDamageTurns') && rule.noDamageTurns ? <NumberField label={'... y M turnos sin da\u00f1o de no campeones'} help={'Da\u00f1o de NPC / monstruos / personalizados: turnos que tiene que pasar sin recibirlo (Warmog: 3 s \u2192 2). Vac\u00edo = los mismos N.'} step="1" placeholder={String(rule.noDamageTurns)} value={rule.noDamageTurnsNonChampion} onChange={value => set({ noDamageTurnsNonChampion: value && value >= 1 ? Math.min(99, Math.round(value)) : undefined })} /> : null}
+            {show('minScaling') && (
+              <Field label={'Requiere (escalado) \u2265 X'} help={'Condici\u00f3n: la regla solo vale si ese valor del portador llega al m\u00ednimo (Coraz\u00f3n de Warmog: Vida extra \u2265 40 = 2000 del LoL). En los disparadores con portador (cada turno, al recibir da\u00f1o...) cuenta con las reglas \u00abSiempre\u00bb (Vitalidad de Warmog suma). Vac\u00edo = sin condici\u00f3n.'}>
+                <span className="bx-ratio">
+                  <select value={rule.minScaling?.stat ?? ''} onChange={e => set({ minScaling: e.target.value ? { stat: e.target.value as NonNullable<EffectRule['minScaling']>['stat'], value: rule.minScaling?.value ?? 0 } : undefined })}>
+                    <option value="">{'\u2014'}</option>
+                    {SCALING_STATS.map(stat => <option key={stat.id} value={stat.id}>{stat.label}</option>)}
+                  </select>
+                  {rule.minScaling && <input type="number" step="any" value={rule.minScaling.value} onChange={e => set({ minScaling: { stat: rule.minScaling!.stat, value: Number(e.target.value) || 0 } })} />}
+                </span>
+              </Field>
+            )}
             {show('outOfCombatTurns') && <NumberField label={'Fuera de combate con campeones enemigos durante X turnos'} help={H.outOfCombat} step="1" placeholder="2" value={rule.outOfCombatTurns} onChange={outOfCombatTurns => set({ outOfCombatTurns: outOfCombatTurns && outOfCombatTurns >= 1 ? Math.min(99, Math.round(outOfCombatTurns)) : undefined })} />}
             <Field label={'Cuerpo a cuerpo / distancia'} help={H.range}>
               <select value={range} onChange={e => onChange(withRangeMode(rule, e.target.value as RangeMode))}>
@@ -337,8 +371,8 @@ const RuleCard = ({ rule, index, config, onChange, onRemove, onMoveUp, onMoveDow
             )}
             {show('damageType') && (
               <Field label={'Tipo de da\u00f1o'}>
-                <select value={rule.damageType ?? (rule.kind === 'burn' ? 'magic' : 'physical')} onChange={e => set({ damageType: (e.target.value || undefined) as EffectRule['damageType'] })}>
-                  {rule.kind !== 'damage' && rule.kind !== 'burn' && <option value="">{'(quitar: no se usa con este tipo)'}</option>}
+                <select value={rule.damageType ?? (rule.kind === 'burn' || rule.kind === 'on-hit-buff' ? 'magic' : 'physical')} onChange={e => set({ damageType: (e.target.value || undefined) as EffectRule['damageType'] })}>
+                  {rule.kind !== 'damage' && rule.kind !== 'burn' && rule.kind !== 'on-hit-buff' && <option value="">{'(quitar: no se usa con este tipo)'}</option>}
                   {DAMAGE_TYPES.map(type => <option key={type.id} value={type.id}>{type.label}</option>)}
                 </select>
               </Field>
@@ -346,9 +380,62 @@ const RuleCard = ({ rule, index, config, onChange, onRemove, onMoveUp, onMoveDow
             {show('slowPct') && <NumberField label={'Ralentizaci\u00f3n (%)'} value={rule.slowPct} onChange={slowPct => set({ slowPct })} />}
             {show('statusName') && (
               <Field label={'Nombre del estado'}>
-                <input type="text" maxLength={40} value={rule.statusName ?? ''} onChange={e => set({ statusName: e.target.value || undefined })} />
+                <input type="text" maxLength={40} value={rule.statusName ?? ''} placeholder={rule.kind === 'shield-cut' ? 'Veneno (antiescudos)' : undefined} onChange={e => set({ statusName: e.target.value || undefined })} />
               </Field>
             )}
+            {show('cutActiveShields') && <Check label={'Tambi\u00e9n reduce los escudos activos al aplicarse'} help={'Si el objetivo no ten\u00eda ya este estado (de nadie), al pon\u00e9rselo tambi\u00e9n le quita ese % de todos sus escudos actuales (Colmillo de serpiente). El valor de la regla es el % (50 = \u221250%); \u00abA distancia %\u00bb lo ajusta.'} checked={!!rule.cutActiveShields} onChange={checked => set({ cutActiveShields: checked || undefined })} />}
+            {show('counterMaxPerLevel') && (
+              <Field label={'M\u00e1ximo por nivel (1-20, separados por /)'} help={'Opcional: el m\u00e1ximo del contador seg\u00fan el nivel del portador (enteros; manda sobre \u00abM\u00e1x. acumulaciones\u00bb). Un valor del LoL de nivel 1 a 18 va de nivel 1 a 20 (\u00abRellenar\u00bb).'} wide>
+                <input
+                  key={rule.counterMaxPerLevel?.join('/') ?? ''}
+                  type="text"
+                  defaultValue={rule.counterMaxPerLevel?.join('/') ?? ''}
+                  placeholder={'8/9/10/\u2026'}
+                  onBlur={e => {
+                    const values = e.target.value.split('/').map(part => Number(part.trim().replace(',', '.'))).filter(n => Number.isFinite(n) && n >= 1).slice(0, 20).map(n => Math.min(999, Math.round(n)));
+                    set({ counterMaxPerLevel: values.length ? values : undefined });
+                  }}
+                />
+              </Field>
+            )}
+            {show('counterMaxPerLevel') && <LinearFill lol={false} onFill={values => set({ counterMaxPerLevel: values.map(n => Math.max(1, Math.round(n))) })} />}
+            {show('excludeBearer') && ruleAppliesTo(rule) === 'allies' && <Check label={'Sin el portador'} help={'A \u00abAliados\u00bb sin el portador. Con \u00abAl curar o escudar a un aliado\u00bb: solo el aliado curado / escudado.'} checked={!!rule.excludeBearer} onChange={checked => set({ excludeBearer: checked || undefined })} />}
+            {show('chainWoundedAlly') && ruleAppliesTo(rule) === 'allies' && <Check label={'Al aliado m\u00e1s herido (otro)'} help={'Gracia estelar: va al campe\u00f3n aliado con menos % de vida, sin el portador ni el curado / escudado (no hay casillas: no se mira el alcance). Si no hay otro, va al mismo curado / escudado.'} checked={!!rule.chainWoundedAlly} onChange={checked => set({ chainWoundedAlly: checked || undefined })} />}
+            {show('matchTriggerShield') && <Check label={'Mismo tipo que el escudo que dispara'} help={'El escudo es gen\u00e9rico, m\u00e1gico o f\u00edsico seg\u00fan el escudo que ha disparado la regla.'} checked={!!rule.matchTriggerShield} onChange={checked => set({ matchTriggerShield: checked || undefined })} />}
+            {show('counterName') && (
+              <Field label={'Nombre del contador'} help={'Se ve en combate como \u00abImpulso 50/100\u00bb. M\u00e1ximo: \u00abM\u00e1x. acumulaciones\u00bb (sin poner, 100). Solo dura este combate; lo leen las reglas con \u00abEscala con el contador\u00bb / \u00abGasta el contador\u00bb y \u00abRequiere el m\u00e1ximo de otra regla\u00bb.'}>
+                <input type="text" maxLength={40} value={rule.counterName ?? ''} placeholder={'Contador'} onChange={e => set({ counterName: e.target.value || undefined })} />
+              </Field>
+            )}
+            {show('linkEffect') && (
+              <Field label={'Efecto del v\u00ednculo'} help={'Id base del efecto \u00abV\u00ednculo con un aliado\u00bb que crea el v\u00ednculo (p. ej. pledge). Vac\u00edo = cualquier v\u00ednculo de este portador. Sacrificio de Promesa de caballero.'}>
+                <input type="text" maxLength={50} value={rule.linkEffect ?? ''} placeholder={'pledge'} onChange={e => set({ linkEffect: e.target.value.trim().toLowerCase() || undefined })} />
+              </Field>
+            )}
+            {show('clearEffect') && (
+              <Field label={'Efecto a quitar'} help={'Id base del efecto (p. ej. ignore-pain): se quitan los bonus del portador de ese efecto que queden (el da\u00f1o diferido sin recibir, estados, cargas\u2026); su CD no se toca. Desaf\u00edo de Baile de la muerte.'}>
+                <input type="text" maxLength={50} value={rule.clearEffect ?? ''} placeholder={'ignore-pain'} onChange={e => set({ clearEffect: e.target.value.trim().toLowerCase() || undefined })} />
+              </Field>
+            )}
+            {show('confirmPrompt') && (
+              <Field label={'Pregunta antes de aplicar'} help={'Opcional. En combate se pregunta S\u00ed / No por cada objetivo antes de aplicar la regla (No o Escape = a ese no). Para condiciones que el motor no ve, como distancias: \u00ab\u00bfEstaba a 3 m o m\u00e1s del punto de lanzamiento?\u00bb. La misma pregunta al mismo objetivo se hace una sola vez por disparo, aunque la lleven varias reglas o efectos (Hiperdisparo + Foco).'}>
+                <input type="text" maxLength={120} value={rule.confirmPrompt ?? ''} placeholder={'\u00bfEstaba a 3 m o m\u00e1s?'} onChange={e => set({ confirmPrompt: e.target.value || undefined })} />
+              </Field>
+            )}
+            {show('fromApplierOnly') && <Check label={'Solo el da\u00f1o de quien lo aplica'} help={'El +% solo vale para el da\u00f1o del portador que puso el estado (Hiperdisparo: +10% de tu da\u00f1o), no para el de los dem\u00e1s. Varios portadores: cada uno con su marca.'} checked={!!rule.fromApplierOnly} onChange={checked => set({ fromApplierOnly: checked || undefined })} />}
+            {show('markAs') && (
+              <Field label={'Pone la marca de otro efecto'} help={'Opcional: id base de otro efecto (p. ej. hypershot). Esta regla pone esa misma marca, as\u00ed que no se suma con ella: si ya la tiene, se queda la duraci\u00f3n mayor (Foco pone la marca de Hiperdisparo).'}>
+                <input type="text" maxLength={50} value={rule.markAs ?? ''} placeholder={'hypershot'} onChange={e => set({ markAs: e.target.value.trim().toLowerCase() || undefined })} />
+              </Field>
+            )}
+            {show('markedEffect') && (
+              <Field label={'Multiplica por los enemigos con tu efecto'} help={'Id base de un efecto (p. ej. baleful-blaze): el valor (fijo + escalados) se multiplica por los enemigos vivos que tienen ahora ese efecto puesto por el portador (quemadura, marca\u2026). Con 0, no da nada. Fuego negro: +4% AP por cada uno.'}>
+                <input type="text" maxLength={60} value={rule.markedEffect ?? ''} placeholder={'baleful-blaze'} onChange={e => set({ markedEffect: e.target.value.trim().toLowerCase() || undefined, ...(e.target.value.trim() ? {} : { markedChampionsMonstersOnly: undefined }) })} />
+              </Field>
+            )}
+            {show('markedChampionsMonstersOnly') && !!rule.markedEffect && <Check label={'Solo campeones y monstruos grandes / \u00e9picos'} help={'Con \u00abMultiplica por los enemigos con tu efecto\u00bb: solo cuentan campeones / players y NPC con \u00abMonstruo grande\u00bb o \u00abMonstruo \u00e9pico\u00bb en su ficha.'} checked={!!rule.markedChampionsMonstersOnly} onChange={checked => set({ markedChampionsMonstersOnly: checked || undefined })} />}
+            {show('counterScale') && <Check label={'Escala con el contador del efecto'} help={'El valor (fijo + escalados) se multiplica por contador / m\u00e1ximo del \u00abContador del efecto\u00bb de este mismo efecto (Impulso 50/100 = la mitad). Con el contador a 0 no se aplica.'} checked={!!rule.counterScale} onChange={checked => set({ counterScale: checked || undefined })} />}
+            {show('consumeCounter') && <Check label={'Gasta el contador'} help={'Al aplicarse, el contador del efecto vuelve a 0 (una sola vez por AA: Golpe fantasma ya no lo encuentra).'} checked={!!rule.consumeCounter} onChange={checked => set({ consumeCounter: checked || undefined })} />}
             {show('count') && <NumberField label={'Veces extra'} step="1" value={rule.count} onChange={count => set({ count })} />}
             {show('vs') && (
               <Field label={'Reduce el da\u00f1o de'}>
@@ -356,6 +443,15 @@ const RuleCard = ({ rule, index, config, onChange, onRemove, onMoveUp, onMoveDow
                   <option value="all">{'Todo'}</option>
                   <option value="aa">{'Solo auto-ataques'}</option>
                   <option value="crit">{'Solo golpes cr\u00edticos recibidos (el golpe entero)'}</option>
+                </select>
+              </Field>
+            )}
+            {show('overflowAt') && <NumberField label={'Desborde a acci\u00f3n: cada (total del stat)'} help={'Bonus que se acumula sin m\u00e1ximo (dura lo que diga la duraci\u00f3n; -1 = todo el combate). Cada vez que el TOTAL del stat del portador llega a un m\u00faltiplo de este valor (100), gana +1 acci\u00f3n ese turno y se restan este valor al bonus (Trascendencia: 95 de haste + 15 = 110 \u2192 +1 habilidad y se queda en 10).'} step="1" placeholder="100" value={rule.overflowAt} onChange={value => set(value && value >= 1 ? { overflowAt: Math.min(999, Math.floor(value)) } : { overflowAt: undefined, overflowAction: undefined })} />}
+            {show('overflowAction') && rule.overflowAt && (
+              <Field label={'Acci\u00f3n al desbordar'}>
+                <select value={rule.overflowAction ?? 'abilities'} onChange={e => set({ overflowAction: e.target.value === 'attacks' ? 'attacks' : undefined })}>
+                  <option value="abilities">{'+1 habilidad este turno'}</option>
+                  <option value="attacks">{'+1 ataque este turno'}</option>
                 </select>
               </Field>
             )}
@@ -394,7 +490,7 @@ const RuleCard = ({ rule, index, config, onChange, onRemove, onMoveUp, onMoveDow
             {show('halfAfterTurns') && <NumberField label={'El escudo baja a la mitad tras (turnos)'} help={H.half} step="1" value={rule.halfAfterTurns} onChange={halfAfterTurns => set({ halfAfterTurns })} />}
             {show('targetHpBelowPct') && <NumberField label={'Solo si el objetivo tiene menos de (% vida)'} help={H.targetHp} value={rule.targetHpBelowPct} onChange={targetHpBelowPct => set({ targetHpBelowPct })} />}
         {show('damageTypes') && (
-          <Field label={'Tipos de daño (ninguno = todos)'} help={H.damageTypes} wide>
+          <Field label={'Tipos de daño (ninguno = todos)'} help={rule.kind === 'vulnerable' ? 'Vulnerable: solo sube el da\u00f1o recibido de estos tipos (Deshacer: solo m\u00e1gico), de cualquier fuente y despu\u00e9s de mitigaciones. Ninguno marcado = todo el da\u00f1o.' : H.damageTypes} wide>
             <span className="bx-checks">
               {DAMAGE_TYPES.map(type => (
                 <label key={type.id}>
@@ -417,6 +513,9 @@ const RuleCard = ({ rule, index, config, onChange, onRemove, onMoveUp, onMoveDow
         {show('ampPerTargetBonusHp') && <NumberField label={'+1% cada X de vida adicional del objetivo'} help={H.ampBonusHp} placeholder="2" value={rule.ampPerTargetBonusHp} onChange={ampPerTargetBonusHp => set({ ampPerTargetBonusHp: ampPerTargetBonusHp && ampPerTargetBonusHp > 0 ? ampPerTargetBonusHp : undefined })} />}
         {show('ampMaxPct') && (rule.ampPerTargetBonusHp != null || rule.ampMaxPct != null) && <NumberField label={'M\u00e1ximo (%)'} help={H.ampBonusHp} placeholder="15" value={rule.ampMaxPct} onChange={ampMaxPct => set({ ampMaxPct: ampMaxPct && ampMaxPct > 0 ? ampMaxPct : undefined })} />}
             {show('lifeSteal') && <Check label={'Aplica robo de vida'} help={'Cura al portador el da\u00f1o hecho por su robo de vida % (Hidra voraz).'} checked={!!rule.lifeSteal} onChange={checked => set({ lifeSteal: checked || undefined })} />}
+            {show('critRoll') && <Check label={'Puede ser cr\u00edtico (como un AA)'} help={'Por cada objetivo se pregunta si es cr\u00edtico (se tira como un AA con la prob. de cr\u00edtico del portador). S\u00ed = \u00d7 DA\u00d1O CR\u00cdT del portador y cuenta como golpe cr\u00edtico (Resiliencia lo reduce). Furia del viento.'} checked={!!rule.critRoll} onChange={checked => set({ critRoll: checked || undefined })} />}
+            {show('applyOnHit') && <Check label={'Aplica efectos de impacto'} help={'Los objetivos da\u00f1ados por esta regla (no el principal) reciben las reglas \u00abAl aplicar efecto de impacto\u00bb del portador, una vez cada uno (sin \u00abAl auto-atacar\u00bb, AA armados ni Vigor). Furia del viento.'} checked={!!rule.applyOnHit} onChange={checked => set({ applyOnHit: checked || undefined })} />}
+            {(rule.appliesTo === 'area' || rule.appliesTo === 'nearby' || rule.nearbyMax != null) && <NumberField label={'M\u00e1ximo de cercanos'} help={'Con \u00abObjetivo + cercanos\u00bb o \u00abSolo cercanos\u00bb: como mucho estos enemigos adicionales (los primeros que se elijan; el principal no cuenta). Furia del viento: 2. Vac\u00edo = los que se elijan.'} step="1" placeholder="2" value={rule.nearbyMax} onChange={nearbyMax => set({ nearbyMax: nearbyMax && nearbyMax >= 1 ? Math.min(20, Math.round(nearbyMax)) : undefined })} />}
             {show('pulseEachTurn') && <Check label={'Se repite cada turno (zona)'} help={'El da\u00f1o se repite cada turno del portador mientras duren las marcas.'} checked={!!rule.pulseEachTurn} onChange={checked => set({ pulseEachTurn: checked || undefined })} />}
             {show('spellShield') && <Check label={'Es un escudo de hechizos'} help={'Bloquea la siguiente habilidad enemiga y se rompe.'} checked={!!rule.spellShield} onChange={checked => set({ spellShield: checked || undefined })} />}
           </div>
@@ -499,7 +598,7 @@ const RuleCard = ({ rule, index, config, onChange, onRemove, onMoveUp, onMoveDow
                   <input type="number" step="any" value={ratio.pct} aria-label={'Porcentaje'} onChange={e => set({ ratios: ratios.map((r, j) => (j === i ? { ...r, pct: numberOrUndefined(e.target.value) ?? 0 } : r)) })} />
                   <span>{'% de'}</span>
                   <select value={ratio.stat} onChange={e => set({ ratios: ratios.map((r, j) => (j === i ? { ...r, stat: e.target.value as typeof r.stat } : r)) })}>
-                    {SCALING_STATS.map(stat => <option key={stat.id} value={stat.id} title={stat.id === 'moveSpeedLol' ? '335 con SPE 6, +25 por punto (SPE 8 = 385)' : stat.id === 'adLol' ? 'AD total en n\u00fameros del LoL (antes de pasar a dados), sin las reglas \u00abSiempre\u00bb' : stat.id === 'bonusAtkSpePct' ? 'ATK spe % de \u00edtems y bonus del combate (50 = 50%)' : stat.id === 'atkSpePct' ? 'ATK spe % total de la ficha (50 = 50%); no son los ataques por turno' : undefined}>{stat.label}</option>)}
+                    {SCALING_STATS.map(stat => <option key={stat.id} value={stat.id} title={stat.id === 'moveSpeedLol' ? '335 con SPE 6, +25 por punto (SPE 8 = 385)' : stat.id === 'adLol' ? 'AD total en n\u00fameros del LoL (antes de pasar a dados), sin las reglas \u00abSiempre\u00bb' : stat.id === 'bonusAtkSpePct' ? 'ATK spe % de \u00edtems y bonus del combate (50 = 50%)' : stat.id === 'atkSpePct' ? 'ATK spe % total de la ficha (50 = 50%); no son los ataques por turno' : stat.id === 'targetAtkSpePct' ? 'ATK spe % total del objetivo (50 = 50%), sin este mismo debuff; con % negativo lo reduce de forma multiplicativa (Caricia invernal: \u221220%). NPC sin ATK spe % = 0' : undefined}>{stat.label}</option>)}
                   </select>
                   <button type="button" className="bx-remove" title="Quitar escalado" onClick={() => set({ ratios: ratios.filter((_, j) => j !== i) })}>Quitar</button>
                 </span>
@@ -537,13 +636,15 @@ const RuleCard = ({ rule, index, config, onChange, onRemove, onMoveUp, onMoveDow
         <Check label={'Solo al llegar al m\u00e1ximo'} help={H.triggerAtMax} checked={!!rule.triggerAtMax} onChange={checked => set({ triggerAtMax: checked || undefined })} />
         <NumberField label={'Solo 1 de cada N veces'} help={H.everyN} step="1" value={rule.everyN} onChange={everyN => set({ everyN })} />
         <Check label={'Cuenta por objetivo'} help={H.perTargetCounter} checked={!!rule.perTargetCounter} onChange={checked => set({ perTargetCounter: checked || undefined })} />
+        {(rule.everyN || rule.triggerAtMax || rule.counterTurns) && <NumberField label={'El contador caduca (turnos)'} help={H.counterTurns} step="1" value={rule.counterTurns} onChange={value => set({ counterTurns: value && value >= 1 ? Math.min(99, Math.floor(value)) : undefined })} />}
         {(config.rules.some(other => other !== rule && other.maxStacks) || rule.requiresMaxStacks) && (
           <Check label={'Requiere el m\u00e1ximo de otra regla'} help={H.requiresMax} checked={!!rule.requiresMaxStacks} onChange={checked => set({ requiresMaxStacks: checked || undefined })} />
         )}
       </Fold>
 
       <Fold title={'Avanzado'} used={advancedUsed}>
-        <NumberField label={'Se aplica dentro de (turnos)'} help={H.delay} step="1" value={rule.delayTurns} onChange={delayTurns => set({ delayTurns })} />
+        <NumberField label={'Se aplica dentro de (turnos)'} help={H.delay} step="1" value={rule.delayTurns} onChange={delayTurns => set({ delayTurns, ...(delayTurns ? {} : { delayDeathArea: undefined }) })} />
+        {rule.kind === 'damage' && (!!rule.delayTurns || !!rule.delayDeathArea) && <Check label={'Si el objetivo muere antes: mismo da\u00f1o a los campeones enemigos de alrededor'} help={'Da\u00f1o retrasado (Turbonada): si el objetivo muere antes de recibirlo, al morir se elige a los campeones enemigos del portador que haya alrededor (el radio lo decide la mesa; ver la descripci\u00f3n) y reciben el mismo da\u00f1o al momento.'} checked={!!rule.delayDeathArea} onChange={checked => set({ delayDeathArea: checked || undefined })} />}
         {show('critPotencyPct') && <NumberField label={'Cr\u00edtico al % de potencia'} help={H.crit} value={rule.critPotencyPct} onChange={critPotencyPct => set({ critPotencyPct })} />}
         <NumberField label={'+% de da\u00f1o a quien tenga el estado'} help={H.amp} value={rule.damageAmpPct} onChange={damageAmpPct => set({ damageAmpPct })} />
         <NumberField label={'Turnos sin ser visto para armar el AA'} help={H.unseen} step="1" value={rule.unseenTurns} onChange={unseenTurns => set({ unseenTurns })} />
@@ -693,6 +794,13 @@ const EffectBonusEditor = ({ id, own, inherited, canEdit, onSave }: Props) => {
             <NumberField label={'Requiere N aplicaciones al mismo objetivo'} help={H.hits} step="1" placeholder="2" value={draft.hitsRequired} onChange={value => setConfig(value && value >= 2 ? { hitsRequired: Math.min(10, Math.floor(value)) } : { hitsRequired: undefined, hitsWindow: undefined, hitsChampionsOnly: undefined })} />
             {!!draft.hitsRequired && <NumberField label={'En X turnos (ventana)'} help={H.hitsWindow} step="1" value={draft.hitsWindow ?? 1} onChange={value => setConfig({ hitsWindow: value && value >= 1 ? Math.min(20, Math.floor(value)) : undefined })} />}
             {!!draft.hitsRequired && <Check label={'Solo campeones enemigos'} help={H.hitsChampions} checked={!!draft.hitsChampionsOnly} onChange={checked => setConfig({ hitsChampionsOnly: checked || undefined })} />}
+          </div>
+        </div>
+        <div className="bx-group">
+          <h5>{'Da\u00f1o acumulado al mismo objetivo'}<Help text={H.dealtPct} /></h5>
+          <div className="bx-grid">
+            <NumberField label={'Requiere da\u00f1o \u2265 X% de su vida m\u00e1x.'} help={H.dealtPct} step="1" placeholder="25" value={draft.dealtPctRequired} onChange={value => setConfig(value && value > 0 ? { dealtPctRequired: Math.min(100, value) } : { dealtPctRequired: undefined, dealtPctWindow: undefined })} />
+            {!!draft.dealtPctRequired && <NumberField label={'En X turnos (ventana)'} help={H.dealtPctWindow} step="1" value={draft.dealtPctWindow ?? 1} onChange={value => setConfig({ dealtPctWindow: value && value >= 1 ? Math.min(20, Math.floor(value)) : undefined })} />}
           </div>
         </div>
         <Fold title={'Avanzado'} used={advancedUsed}>

@@ -65,7 +65,9 @@ export function itemUseTiming(item: Item, data: NamedEffectData): { cooldown: nu
   for (const id of item.namedEffects ?? []) {
     if (findNamedEffect(id)?.kind !== 'active') continue;
     const config = namedEffectBonus(data, id);
-    if (!positive(item.cooldown)) cooldown = Math.max(cooldown, positive(config?.cooldown));
+    // \u00abTras usar\u00bb con CD \u00abal terminar\u00bb (Hidra tit\u00e1nica): el CD empieza al gastar el AA potenciado (marcador del efecto), no al usar.
+    const cdAfterArmed = config?.cdStart === 'on-end' && config.rules.some(rule => rule.trigger === 'after-use');
+    if (!positive(item.cooldown) && !cdAfterArmed) cooldown = Math.max(cooldown, positive(config?.cooldown));
     if (!positive(item.effectDuration)) duration = Math.max(duration, positive(config?.duration));
   }
   return { cooldown, duration };

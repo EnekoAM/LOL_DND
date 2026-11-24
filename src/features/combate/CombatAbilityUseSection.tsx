@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useSyncExternalStore } from 'react';
 import { BASIC_MAX_RANK, MILESTONE_RANKS, ULT_MAX_RANK, milestoneRank, normalizeRanks, type RankedSlot } from '../../data/abilityRanks';
+import { bonusAbilityPoints } from '../../data/permanentStacks';
 import { ABILITY_KEYS, findAbilityRef, type Ability, type Champion } from '../../data/champions';
 import { participantChampion, participantNpc, type CombatNpcSheet } from '../../data/combatSheet';
 import { applyAaMark, applyEnemyUltimateTraits, auraToggleBonus, cannotAct, cannotUseAbilities, captureEffect, captureSource, extraManaFromAuras, formidableAaBonus, forcedTargetId, guardEffect, isCaptured, isEnemyOf, isInAura, isPackTacticsOn, packTacticsHitBonus, packTacticsToggleBonus, tauntEffect } from '../../data/combatTraits';
@@ -15,7 +16,7 @@ import { critMultiplier, effectiveResistLine, hitRollLines } from './combatMitig
 import { permanentStackSaver } from '../../data/permanentStacks';
 import { useNamedEffectDescriptions } from '../../data/namedEffectDescriptions';
 import { participantAbilities, stackGainOwners } from './abilityRules';
-import { spendCritCharge, abilityDischargesVigor, vigorChainTargets, vigorChainOnHit, activeNamedEffects, armAfterAbility, combatExtraLines, fireEffectRules, hasVigorItem, participantContext, poolAmount, vampHeal, vigorEffects, forcedCritFor, abilityCostAmpPct, type EffectCallbacks, type EffectTriggerName } from './effectRules';
+import { pendingExtraOnHits, onHitBuffs, spendCritCharge, abilityDischargesVigor, vigorChainTargets, vigorChainOnHit, activeNamedEffects, armAfterAbility, combatExtraLines, fireEffectRules, hasVigorItem, participantContext, poolAmount, vampHeal, vigorEffects, forcedCritFor, abilityCostAmpPct, type EffectCallbacks, type EffectTriggerName } from './effectRules';
 import { VIGOR_MAX, VIGOR_PER_AA } from '../../data/combat';
 import { partyLevel, subscribeParty } from '../../data/party';
 import { PLAYERS, PLAYER_ABILITY_SLOTS, type Player, type PlayerListPatch } from '../../data/players';
@@ -42,7 +43,7 @@ import CombatTargetPicker from './CombatTargetPicker';
 import { expectedDamageStat, expectedItemAdFromDice, formatHpAdBonus, hpDamageAmount, rollDamageStat } from '../players/abilityDamage';
 import { formatDamageAmount, formatDamageType } from './combatAbilityUse';
 import { championDamageContext } from '../calculos/championDamage';
-import { playerBonusLine, playerMaxHp, playerTotalLine } from '../calculos/playerTotals';
+import { playerBonusLine, playerMaxHp, playerTotalLine, speedOverflow } from '../calculos/playerTotals';
 import { hasDamageScaling } from '../players/abilityDamage';
 import { participantRollAmps, rollAbilityDamageFor } from './combatRollAmps';
 import { abilityRollAmpChips, abilityRollAmpLines, ampRoll, rollAmpChips, rollAmpLines } from '../../data/rollAmps';
@@ -146,7 +147,7 @@ function suggestedOr(value: number | undefined, fallback: number): number {
 }
 
 function playerRows(player: Player, level: number): AbilityRow[] {
-  const ranks = normalizeRanks(player.abilityRanks, level);
+  const ranks = normalizeRanks(player.abilityRanks, level, bonusAbilityPoints(player.equipamiento, player.stacks));
   const autoRank = Math.max(1, milestoneRank(level));
   const rows: AbilityRow[] = [];
   for (const { slot, key } of PLAYER_ABILITY_SLOTS) {
@@ -1024,7 +1025,7 @@ export default function CombatAbilityUseSection({
       if (hitIds.length) seed = await detonateMarks(hitIds, 'ability', row, seed, damageTotal > 0);
       if (mechanics?.centerEffect && hitIds.length) setCenterPicking({ row, candidates: hitIds });
       // Cargas de combate (Flujo de maná): solo si la habilidad ha hecho daño a algún objetivo (1 carga por uso).
-      const passive = noAction ? await seedOnly(seed) : await passivesFor('on-ability', hitIds, kills, ability.appliesOnHit === true, damageTotal > 0, seed, { ultimate: row.seal === 'R' });
+      const passive = noAction ? await seedOnly(seed) : await passivesFor('on-ability', hitIds, kills, ability.appliesOnHit === true, damageTotal > 0, seed, { ultimate: row.seal === 'R', dealtType: abilityDamageKind(usedAbility) });
       setLastUse(current => (current ? withPassives({ ...current, log: abilityLog }, passive) : current));
       const targetNames = targets.filter(t => targetIds.includes(t.id)).map(t => t.name).join(', ');
       logCombat({
@@ -1273,7 +1274,7 @@ export default function CombatAbilityUseSection({
     }
   };
 
-  const passivesFor = async (trigger: 'on-hit' | 'on-ability', targetIds: string[], kills: string[] = [], abilityOnHit = false, damaged?: boolean, seed?: MechanicsSeed, opts?: { ultimate?: boolean; /** AA cr\u00edtico (\u00abSi es cr\u00edtico, reduce el CD\u00bb). */ critical?: boolean }): Promise<PassiveResult> => {
+  const passivesFor = async (trigger: 'on-hit' | 'on-ability', targetIds: string[], kills: string[] = [], abilityOnHit = false, damaged?: boolean, seed?: MechanicsSeed, opts?: { ultimate?: boolean; /** Tipo de da\u00f1o de la habilidad (\u00abAl infligir da\u00f1o con una habilidad\u00bb con tipo). */ dealtType?: 'physical' | 'magic' | 'true'; /** AA cr\u00edtico (\u00abSi es cr\u00edtico, reduce el CD\u00bb). */ critical?: boolean; /** Golpe fantasma: repeticiones extra de los efectos de impacto (cargas por impacto). */ phantomHits?: number }): Promise<PassiveResult> => {
     const base = participantContext(participant, level, extra);
     const items = base?.items ?? [];
     const prev = participant.bonuses ?? [];
@@ -1288,7 +1289,7 @@ export default function CombatAbilityUseSection({
     if (targetIds.length > 0 && (trigger === 'on-hit' || trigger === 'on-ability' || abilityOnHit || damaged)) {
       for (const owner of stackGainOwners(rows, { trigger, abilityOnHit, damaged: damaged === true, usedName: seed?.usedName, usedRequires })) {
         const perTargetCounters = owner.ability.mechanics?.stacks?.countersPerTarget === true;
-        const times = (!perTargetCounters && owner.ability.mechanics?.stacks?.perTarget) ? targetIds.length : 1;
+        const times = ((!perTargetCounters && owner.ability.mechanics?.stacks?.perTarget) ? targetIds.length : 1) * (trigger === 'on-hit' ? 1 + Math.max(0, opts?.phantomHits ?? 0) : 1);
         const gainIds = perTargetCounters ? targetIds : [undefined];
         let stopped = false;
         for (const gainId of gainIds) {
@@ -1466,8 +1467,8 @@ export default function CombatAbilityUseSection({
           else await combatPatchRef.current({ actionsLeft: { ...participant.actionsLeft, attacks: left.attacks, abilities: left.abilities, [kind]: nextLeft } });
         },
       };
-      const fire = async (name: EffectTriggerName, ids: string[], basicAttack = true, extra?: { takedownOf?: string; allTargetIds?: string[] }) => {
-        const result = await fireEffectRules({ trigger: name, effects, ctx: base.ctx, bonuses, targetIds: ids, participants, level, callbacks, bearer: { id: participant.id, name: participant.name }, basicAttack, ...(name === 'on-hit' && basicAttack && opts?.critical ? { critical: true } : {}), ...(extra?.takedownOf ? { takedownOf: extra.takedownOf } : {}), ...(extra?.allTargetIds ? { allTargetIds: extra.allTargetIds } : {}), ...(name === 'on-ability-hit' && damaged !== undefined ? { damaged } : {}) });
+      const fire = async (name: EffectTriggerName, ids: string[], basicAttack = true, extra?: { takedownOf?: string; allTargetIds?: string[]; dealtType?: 'physical' | 'magic' | 'true' }) => {
+        const result = await fireEffectRules({ trigger: name, effects, ctx: base.ctx, bonuses, targetIds: ids, participants, level, callbacks, bearer: { id: participant.id, name: participant.name }, basicAttack, ...(name === 'on-hit' && basicAttack && opts?.critical ? { critical: true } : {}), ...(extra?.takedownOf ? { takedownOf: extra.takedownOf } : {}), ...(extra?.allTargetIds ? { allTargetIds: extra.allTargetIds } : {}), ...(extra?.dealtType ? { dealtType: extra.dealtType } : {}), ...(name === 'on-ability-hit' && damaged !== undefined ? { damaged } : {}) });
         bonuses = result.bonuses;
         changed = changed || result.changed;
         notes.push(...result.notes, ...result.manual.map(text => `a mano: ${text}`));
@@ -1536,10 +1537,18 @@ export default function CombatAbilityUseSection({
         // AA: «Al auto-atacar» + «Al aplicar efecto de impacto». Habilidad: «Al acertar una habilidad».
         const hit = await fire(trigger === 'on-hit' ? 'on-hit' : 'on-ability-hit', targetIds);
         allKills.push(...hit.kills);
+        // \u00abAplica efectos de impacto\u00bb (Furia del viento): los objetivos adicionales da\u00f1ados reciben las reglas de impacto
+        // (sin \u00abAl auto-atacar\u00bb, AA armados ni Vigor; un solo nivel: lo que hagan no vuelve a encadenar).
+        const boltIds = (hit.onHitTargets ?? []).filter(id => !targetIds.includes(id) && id !== participant.id);
+        if (boltIds.length) {
+          log.push(`\u21aa Efectos de impacto en los objetivos adicionales (${boltIds.map(id => participants.find(p => p.id === id)?.name ?? id).join(', ')})`);
+          const boltHit = await fire('on-hit', boltIds, false);
+          allKills.push(...boltHit.kills);
+        }
         ruleVigor = hit.vigor;
         // «Al infligir da\u00f1o con una habilidad» (Eco de Luden): solo si la habilidad ha hecho da\u00f1o; su primer objetivo es el principal.
         if (trigger === 'on-ability' && damaged !== false) {
-          const dealtRules = await fire('on-ability-damage', [targetIds[0]], false, { allTargetIds: targetIds });
+          const dealtRules = await fire('on-ability-damage', [targetIds[0]], false, { allTargetIds: targetIds, dealtType: opts?.dealtType });
           allKills.push(...dealtRules.kills);
         }
         // Habilidad con «Aplica efectos de impacto»: también las reglas de impacto (no las de solo AA ni el Vigor del AA).
@@ -2690,11 +2699,21 @@ export default function CombatAbilityUseSection({
       const aaCrit = (type === 'AD' && (critOn || !!forcedCrit)) || (type === 'AP' && critOn && hasCinderbloom(participant, effectData));
       let aaMarkBonus = 0;
       let aaMarkType: 'physical' | 'magic' | 'true' | undefined;
+      let markBonuses = target?.bonuses;
+      // Golpe fantasma (Guinsoo): este AA repite los efectos de impacto (reglas de \u00edtems, Santificar, da\u00f1o de AA de habilidades,
+      // marcas y cargas por impacto). No se repiten el da\u00f1o del AA, el Vigor ni lo que se gasta (AA armados, cargas de cr\u00edtico...).
+      const phantomBase = target ? participantContext(participant, level, extra) : null;
+      const phantomHits = phantomBase && target ? pendingExtraOnHits([...activeNamedEffects(phantomBase.items, effectData), ...(phantomBase.abilityEffects ?? [])], participant.bonuses, target.id) : 0;
+      if (phantomHits) {
+        mainLog.push(`\u{1F47B} Golpe fantasma: los efectos de impacto se aplican ${phantomHits + 1} veces (sin repetir el da\u00f1o del AA ni el Vigor)`);
+        critChips.push({ kind: 'buff', text: phantomHits > 1 ? `Golpe fantasma \u00d7${phantomHits}` : 'Golpe fantasma', title: 'Repite los efectos de impacto (no el da\u00f1o del AA, ni el Vigor, ni lo que se gasta)' });
+      }
       if (target && onTargetBonuses) {
         for (const row of rows) {
           const mark = row.ability.mechanics?.combatTraits?.aaMark;
           if (!mark || row.rank < 1) continue;
-          const marked = applyAaMark({ targetBonuses: target.bonuses, attackerId: participant.id, attackerName: participant.name, abilityName: row.name, mark, newId: newBonusId });
+          const marked = applyAaMark({ targetBonuses: markBonuses, attackerId: participant.id, attackerName: participant.name, abilityName: row.name, mark, newId: newBonusId });
+          markBonuses = marked.bonuses;
           const undoMarks = await onTargetBonuses(target.id, () => marked.bonuses);
           if (undoMarks) { /* kept by later undos if present */ }
           mainLog.push(...marked.log);
@@ -2716,6 +2735,35 @@ export default function CombatAbilityUseSection({
           const trueHit = await onTargetDamage(target.id, extraTrue, { damageType: 'true', attackerId: participant.id, fromRule: true });
           mainLog.push(`${forcedCrit.name}: ya era cr\u00edtico \u2192 +${fmt(forcedCrit.truePct)}% de ${fmt(total)} = ${extraTrue} de da\u00f1o verdadero (hacia arriba)`, ...hpLine(trueHit));
           critChips.push({ kind: 'buff', text: `${forcedCrit.name} +${extraTrue} verdadero`, title: `${fmt(forcedCrit.truePct)}% del da\u00f1o del AA` });
+        }
+      }
+      // \u00abDa\u00f1o extra en los AA\u00bb con turnos (Santificar, tambi\u00e9n si se lo dio un aliado): un golpe aparte de su tipo si el AA golpea.
+      if (target && damage && onTargetDamage) {
+        for (let rep = 0; rep <= phantomHits; rep++) for (const buff of onHitBuffs(participant.bonuses)) {
+          const word = buff.type === 'physical' ? 'f\u00edsico' : buff.type === 'true' ? 'verdadero' : 'm\u00e1gico';
+          const buffHit = await onTargetDamage(target.id, buff.amount, { damageType: buff.type, attackerId: participant.id, fromRule: true });
+          mainLog.push(`${buff.label}${rep ? ' (Golpe fantasma)' : ''}: +${buff.amount} de da\u00f1o ${word} en el AA`, ...hpLine(buffHit));
+          critChips.push({ kind: 'buff', text: `${buff.label} +${buff.amount}`, title: `Da\u00f1o ${word} extra en los AA` });
+        }
+      }
+      // Golpe fantasma: las marcas por AA (aaMark) suman otra vez; si se consume, su da\u00f1o va como golpe aparte y pone su estado.
+      if (target && onTargetBonuses && phantomHits > 0) {
+        for (let rep = 1; rep <= phantomHits; rep++) {
+          for (const row of rows) {
+            const mark = row.ability.mechanics?.combatTraits?.aaMark;
+            if (!mark || row.rank < 1) continue;
+            const marked = applyAaMark({ targetBonuses: markBonuses, attackerId: participant.id, attackerName: participant.name, abilityName: row.name, mark, newId: newBonusId });
+            markBonuses = marked.bonuses;
+            await onTargetBonuses(target.id, () => marked.bonuses);
+            mainLog.push(...marked.log.map(line => `Golpe fantasma \u00b7 ${line}`));
+            if (marked.status && onApplySourcedEffect) {
+              await onApplySourcedEffect([target.id], { source: marked.status.source ?? `aamark:${participant.id}`, name: marked.status.name, duration: marked.status.duration });
+            }
+            if (marked.consumed && marked.bonusDamage && onTargetDamage) {
+              const markHit = await onTargetDamage(target.id, marked.bonusDamage, { damageType: marked.damageType ?? aaType, attackerId: participant.id, fromRule: true });
+              mainLog.push(`Golpe fantasma: marca consumida +${marked.bonusDamage} de da\u00f1o`, ...hpLine(markHit));
+            }
+          }
         }
       }
       if (target && !damage) headline = `${headline} → ${target.name}`;
@@ -2880,7 +2928,8 @@ export default function CombatAbilityUseSection({
             ? championDamageContext(champion, extra).stats
             : null;
         const ap = atkStats ? Number((atkStats as { ap?: number }).ap ?? 0) || 0 : 0;
-        for (const owner of rows) {
+        // Golpe fantasma: el da\u00f1o de AA de las habilidades se repite (cada repetici\u00f3n cuenta sus cargas por objetivo).
+        for (const [owner, rep] of rows.flatMap(row => Array.from({ length: 1 + phantomHits }, (_, i) => [row, i] as const))) {
           const onHit = owner.ability.mechanics?.aaOnHit;
           if (!onHit || !abilityAaOnHitActive(onHitBonuses, owner.name, onHit, owner.rank)) continue;
           const source = onHit.hpSource ?? 'max';
@@ -2910,7 +2959,7 @@ export default function CombatAbilityUseSection({
           const origin = onHit.ad?.length && !onHit.hp?.length
             ? `${onHit.adSource === 'bonus' ? 'AD bonus' : 'AD'}${onHit.ap?.length ? ` + ${onHit.apSource === 'bonus' ? 'AP bonus' : 'AP'}` : ''}${stacks ? ` · ×${stacks + 1}` : ''}`
             : (source === 'current' ? 'vida actual' : source === 'missing' ? 'vida faltante' : source === 'bonus' ? 'vida bonus' : 'vida máx.');
-          aaLog.push(`${owner.seal} «${owner.name}»: AA +${fmt(dealt)}${onHit.type ? ` ${onHit.type}` : ''} (${origin})`);
+          aaLog.push(`${owner.seal} «${owner.name}»${rep ? ' (Golpe fantasma)' : ''}: AA +${fmt(dealt)}${onHit.type ? ` ${onHit.type}` : ''} (${origin})`);
           aaChips.push({ kind: 'buff', text: `AA +${fmt(dealt)}`, title: `${owner.name}: ${origin}` });
         }
         if (aaLog.length) {
@@ -3029,7 +3078,7 @@ export default function CombatAbilityUseSection({
         }
       }
       if (target) seed = await detonateMarks([target.id], 'aa', undefined, seed);
-      const passive: PassiveResult = target ? await passivesFor('on-hit', [target.id], [...kills, ...shotKills], false, undefined, seed, { critical: aaCrit }) : { note: '' };
+      const passive: PassiveResult = target ? await passivesFor('on-hit', [target.id], [...kills, ...shotKills], false, undefined, seed, { critical: aaCrit, phantomHits }) : { note: '' };
       if (target) {
         let waveBonuses = seed?.bonuses ?? participant.bonuses ?? [];
         const waveLog: string[] = [];
@@ -3577,17 +3626,25 @@ export default function CombatAbilityUseSection({
           ? [{ type: 'AD' as const }]
           : [];
     const canEditActions = (isAdmin || canSeeHp) && !!onActionsSave;
+    // Velocidad de ataque / habilidad total ahora (con bonus del combate: Trascendencia): cada 100% ya va en el m\u00e1ximo; el resto, d100.
+    const speedLine = player ? playerTotalLine(player.sheet, player.equipamiento, level, extra) : champion ? championDamageContext(champion, extra).stats : null;
     const counter = (kind: 'attacks' | 'abilities') => {
       const max = baseLimits[kind];
       const value = left[kind];
       const extra = extras[kind];
       const noun = kind === 'attacks' ? 'ataque' : 'habilidad';
+      const speed = speedLine ? speedOverflow(kind === 'attacks' ? speedLine.atkSpePct : speedLine.abSpePct) : null;
       return (
         <span className={cx('combat-actions', value === 0 && 'combat-actions--empty')} title={max === undefined ? 'Sin dato de acciones por turno en la ficha' : 'Quedan este turno'}>
           {isAdmin && max !== undefined && (
             <button type="button" className="sheet-rank__btn" disabled={saving || busy || (value ?? 0) <= 0} aria-label={`Quitar 1 (${kind === 'attacks' ? 'ataques' : 'habilidades'})`} onClick={() => setActions(kind, (value ?? 0) - 1)}>−</button>
           )}
           <span>Quedan {max === undefined ? '—' : `${value}/${max}${extra > 0 ? ` (+${extra})` : ''}`}</span>
+          {speed && speed.pct > 0 && (
+            <span className="combat-actions__speed" title={`${kind === 'attacks' ? 'Velocidad de ataque' : 'Velocidad de habilidad'} total: ${speed.pct}%${speed.extra ? ` = +${speed.extra} ${noun}${speed.extra === 1 ? '' : 's'} fija${speed.extra === 1 ? '' : 's'} (ya en el m\u00e1ximo)` : ''}. Tira 1d100: si sale menos de ${speed.chance}, +1 ${noun} este turno (bot\u00f3n \u00ab+ Extra\u00bb).`}>
+              {kind === 'attacks' ? 'vel. at.' : 'vel. hab.'} {speed.pct}{speed.chance > 0 ? ` \u00b7 d100 < ${speed.chance}` : ''}
+            </span>
+          )}
           {isAdmin && max !== undefined && (
             <button type="button" className="sheet-rank__btn" disabled={saving || busy || (value ?? 0) >= (limits[kind] ?? max)} aria-label={`Añadir 1 (${kind === 'attacks' ? 'ataques' : 'habilidades'})`} onClick={() => setActions(kind, (value ?? 0) + 1)}>+</button>
           )}

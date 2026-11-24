@@ -385,6 +385,32 @@ const NpcEditorModal = ({ title, initial, types, regions, submitLabel, onClose, 
           </div>
         </div>
 
+        {draft.kind === 'monstruo' && (
+          <button
+            type="button"
+            className={cx('hab-learned', (draft.largeMonster || draft.epicMonster) && 'hab-learned--on')}
+            aria-pressed={!!(draft.largeMonster || draft.epicMonster)}
+            title={'Monstruo grande (Heraldo, monstruos de campamento grandes\u2026): cuenta para las reglas \u00abSolo contra monstruos grandes\u00bb. Quitarlo tambi\u00e9n quita \u00e9pico.'}
+            onClick={() => change(draft.largeMonster || draft.epicMonster ? { largeMonster: false, epicMonster: false } : { largeMonster: true })}
+          >
+            <span>{'Monstruo grande'}</span>
+            <span className="hab-learned__switch" aria-hidden="true" />
+          </button>
+        )}
+
+        {draft.kind === 'monstruo' && (
+          <button
+            type="button"
+            className={cx('hab-learned', draft.epicMonster && 'hab-learned--on')}
+            aria-pressed={!!draft.epicMonster}
+            title={'Monstruo \u00e9pico (Bar\u00f3n, drag\u00f3n\u2026): cuenta para \u00abSolo contra monstruos \u00e9picos\u00bb (Sabotaje) y tambi\u00e9n como grande.'}
+            onClick={() => change(draft.epicMonster ? { epicMonster: false } : { epicMonster: true, largeMonster: true })}
+          >
+            <span>{'Monstruo \u00e9pico'}</span>
+            <span className="hab-learned__switch" aria-hidden="true" />
+          </button>
+        )}
+
         <button
           type="button"
           className={cx('hab-learned', draft.visible && 'hab-learned--on')}

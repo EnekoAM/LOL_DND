@@ -1,4 +1,5 @@
-import type { CombatParticipant } from '../../data/combat';
+import type { CombatEffect, CombatParticipant } from '../../data/combat';
+import { combatEffectInfo } from '../../data/combatTraits';
 import { cx } from '../../lib/cx';
 import { effectIcon, formatEffectLabel } from './combatHelpers';
 import { participantHpPools } from './combatHp';
@@ -14,10 +15,12 @@ type Props = {
   compact?: boolean;
   /** Es la ficha abierta en el área central. */
   selected?: boolean;
+  /** Estados permanentes de sus ítems (reglas «Siempre»: Fantasmal de Vals espectral). */
+  innateEffects?: CombatEffect[];
 };
 
 /** Minitarjeta: foto + nombre + ini + chips de estado. */
-export default function CombatParticipantCard({ participant, isTurn, onOpen, hp, compact, selected }: Props) {
+export default function CombatParticipantCard({ participant, isTurn, onOpen, hp, compact, selected, innateEffects }: Props) {
   if (compact) {
     return (
       <button
@@ -37,8 +40,9 @@ export default function CombatParticipantCard({ participant, isTurn, onOpen, hp,
       </button>
     );
   }
-  const effects = participant.effects.slice(0, 4);
-  const extra = participant.effects.length - effects.length;
+  const allEffects = [...participant.effects, ...(innateEffects ?? [])];
+  const effects = allEffects.slice(0, 4);
+  const extra = allEffects.length - effects.length;
 
   return (
     <button
@@ -62,7 +66,7 @@ export default function CombatParticipantCard({ participant, isTurn, onOpen, hp,
               <span
                 key={effect.id}
                 className="combat-mini__state"
-                title={`${formatEffectLabel(effect)} · ${effect.duration >= 999 ? '\u221e (resto del combate)' : effect.duration}`}
+                title={`${formatEffectLabel(effect)} · ${effect.duration >= 999 ? '\u221e (resto del combate)' : effect.duration}${combatEffectInfo(effect.name) ? `\n${combatEffectInfo(effect.name)}` : ''}`}
               >
                 {effectIcon(effect.name)}
               </span>

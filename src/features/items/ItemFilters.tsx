@@ -3,7 +3,7 @@ import { statKeyLabel } from '../../data/abilityHaste';
 import { NAMED_EFFECTS, NAMED_EFFECT_KIND_LABEL, baseNamedEffectId, findNamedEffect, groupNamedEffects, namedEffectName } from '../../data/namedEffects';
 import { namedEffectOnHit, useNamedEffectDescriptions } from '../../data/namedEffectDescriptions';
 import { ALL, SORT_RAREZA_COSTE, type ItemFilterState, type StockFilter } from './filters';
-import { RARITIES } from './rarity';
+import { knownRarities } from './ItemDetailModal';
 
 type Props = {
   filters: ItemFilterState;
@@ -65,7 +65,7 @@ const ItemFilters = ({ filters, resultCount, onChange }: Props) => {
       <label className="filter-label">Rareza</label>
       <select className="filter-select" value={filters.rarity} onChange={e => onChange({ rarity: e.target.value })}>
         <option value={ALL}>Todas</option>
-        {RARITIES.map(rarity => (
+        {knownRarities().map(rarity => (
           <option key={rarity} value={rarity}>{rarity}</option>
         ))}
       </select>

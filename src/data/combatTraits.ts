@@ -112,6 +112,14 @@ export const isToughName = (name: string): boolean => nameMatches(name, NAME_SET
 export const isCaptureName = (name: string): boolean => nameMatches(name, NAME_SETS.capture);
 export const isPhantasmalName = (name: string): boolean => nameMatches(name, NAME_SETS.phantasmal);
 
+/** Descripci\u00f3n de reglas de un estado (tooltip de los chips). Vac\u00edo si no tiene una registrada. */
+export function combatEffectInfo(name: string): string {
+  if (isPhantasmalName(name)) {
+    return 'Fantasmal: atraviesa unidades (enemigas y aliadas) al moverse y se desengancha gratis: alejarse de enemigos adyacentes no provoca ataques de oportunidad. (Regla de mesa: el motor no lleva casillas ni ataques de oportunidad.)';
+  }
+  return '';
+}
+
 const liveEffect = (effect: CombatEffect | undefined): boolean => !!effect && (effect.duration ?? 0) > 0;
 
 export const combatSide = (entry: Pick<CombatParticipant, 'kind'>): 'players' | 'dm' =>

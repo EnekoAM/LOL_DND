@@ -1476,6 +1476,13 @@
 .combat-actions--empty {
   color: #e07a6a;
 }
+/* Velocidad de ataque / habilidad total y tirada de d100 del resto (cada 100% ya suma 1 al m\u00e1ximo). */
+.combat-actions__speed {
+  font-family: inherit;
+  font-size: 10px;
+  opacity: 0.8;
+  white-space: nowrap;
+}
 .combat-actions__extra {
   font-family: 'Cinzel', serif;
   font-size: 10px;

@@ -1,4 +1,5 @@
 import { BASIC_MAX_RANK, ULT_MAX_RANK, milestoneRank, normalizeRanks, type RankedSlot } from '../../data/abilityRanks';
+import { bonusAbilityPoints } from '../../data/permanentStacks';
 import { abilityRuleBase, abilityStacks, hasPermanentMaxStacks, rankValue, shouldGainAbilityStack, stacksRequirement } from '../../data/abilityMechanics';
 import { ABILITY_KEYS, findAbilityRef, type Ability } from '../../data/champions';
 import type { CombatBonus, CombatParticipant } from '../../data/combat';
@@ -34,7 +35,7 @@ export function participantAbilities(participant: CombatParticipant, level: numb
   if (participant.kind === 'player') {
     const player = PLAYERS.find(entry => entry.name === participant.sourceId);
     if (!player) return [];
-    const ranks = normalizeRanks(player.abilityRanks, level);
+    const ranks = normalizeRanks(player.abilityRanks, level, bonusAbilityPoints(player.equipamiento, player.stacks));
     const out: OwnedAbility[] = [];
     for (const { slot, key } of PLAYER_ABILITY_SLOTS) {
       const name = player.abilities[slot];

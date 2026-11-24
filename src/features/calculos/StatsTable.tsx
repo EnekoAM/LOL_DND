@@ -11,7 +11,7 @@ import {
   type PlayerSheet,
 } from './playerSheets';
 import { ROLE_TABLES, findRoleTable } from '../../data/roles';
-import { playerTotalLine } from './playerTotals';
+import { playerTotalLine, speedOverflow } from './playerTotals';
 import { itemHasteTitle, totalHasteTitle } from '../../data/abilityHaste';
 import type { AbilityPassiveSource } from '../players/abilityPassiveStats';
 import type { PermanentStackStatSource } from '../../data/permanentStacks';
@@ -133,6 +133,15 @@ const Score = ({ label, score }: { label: string; score: AbilityScore }) => (
   </div>
 );
 
+/** Velocidad de ataque / habilidad: cada 100% = +1 fija (ya en Attacks / Abilities) y el resto es la tirada de d100. */
+const speedTitle = (key: string, value: StatValue): string | undefined => {
+  if (key !== 'atkSpePct' && key !== 'abSpePct') return undefined;
+  const { pct, extra, chance } = speedOverflow(value);
+  if (!(pct > 0)) return undefined;
+  const noun = key === 'atkSpePct' ? 'ataque' : 'habilidad';
+  return `${extra ? `+${extra} ${noun}${extra === 1 ? '' : 's'} por turno (cada 100%, ya sumado en ${key === 'atkSpePct' ? 'Attacks' : 'Abilities'}) \u00b7 ` : ''}d100 < ${chance}: +1 ${noun} ese turno`;
+};
+
 const StatCells = ({ line, roundDefenses = false, hasteTitle }: { line: StatLine | null; roundDefenses?: boolean; hasteTitle?: string }) => (
   <>
     {STAT_COLUMNS.map(column => {
@@ -147,7 +156,7 @@ const StatCells = ({ line, roundDefenses = false, hasteTitle }: { line: StatLine
         <td
           key={column.key}
           className={cx(isZeroStat(typeof zeroValue === 'number' ? zeroValue : value) && 'calc-sheet__zero')}
-          title={column.key === 'abSpePct' && hasteTitle ? hasteTitle : defense?.exactTitle}
+          title={[column.key === 'abSpePct' && hasteTitle ? hasteTitle : defense?.exactTitle, speedTitle(column.key, value)].filter(Boolean).join('\n') || undefined}
         >
           {shown}
         </td>

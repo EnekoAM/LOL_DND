@@ -17,6 +17,8 @@ export function championDamageContext(champion: Champion, extra: StatLine[] = []
     bonus: playerBonusLine(sheet, equipment, extra),
     /** AD total en n\u00fameros del LoL (escalado \u00abAD total (LoL)\u00bb). */
     lolTotalAd: playerLolStatTotal('ad', sheet, equipment, tableLevel, extra),
+    /** AP total en n\u00fameros del LoL (escalado \u00abAP total (LoL)\u00bb). */
+    lolTotalAp: playerLolStatTotal('ap', sheet, equipment, tableLevel, extra),
   };
   return { equipment, level, roleId, roleTable, tableLevel, stats };
 }

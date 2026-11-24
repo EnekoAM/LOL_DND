@@ -2,7 +2,7 @@ import { Fragment, useCallback, useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { lolDiceNote, lolToDice } from '../../data/lolDiceTable';
 import Modal from '../../components/Modal';
-import { saveItemUpdate, type Item, type ItemUpdate } from '../../data/items';
+import { createItem, deleteItem, ITEMS, saveItemUpdate, type Item, type ItemUpdate } from '../../data/items';
 import { cx } from '../../lib/cx';
 import { draftToItemUpdate, itemToDraft, lolDiceStatOf, lolStatDice, type ItemDraft } from './itemDraft';
 import ItemStock from './ItemStock';
@@ -21,9 +21,26 @@ type Props = {
   onClose: () => void;
   onSaved?: (item: Item) => void;
   readOnly?: boolean;
+  /** \u00abA\u00f1adir objeto\u00bb: abre el formulario vac\u00edo con nombre e imagen editables y guarda con POST. */
+  creating?: boolean;
+  /** Tras borrar un \u00edtem a\u00f1adido desde la app. */
+  onDeleted?: (nombre: string) => void;
 };
 
-const ItemView = ({ item, onEdit, canEdit }: { item: Item; onEdit: () => void; canEdit: boolean }) => {
+/** Rarezas para el editor: las de siempre + las que ya tengan los \u00edtems (se puede escribir otra nueva). */
+export const knownRarities = (): string[] => {
+  const out = [...RARITIES];
+  for (const item of ITEMS) {
+    const rarity = (item.rareza ?? '').trim();
+    if (rarity && !out.some(known => known.toLowerCase() === rarity.toLowerCase())) out.push(rarity);
+  }
+  return out;
+};
+
+/** \u00cdtem vac\u00edo para el formulario de \u00abA\u00f1adir objeto\u00bb. */
+export const blankItem = (): Item => ({ nombre: '', rareza: 'Prismatico', stats: {}, efecto: { pasiva: '-', activa: '-' }, cantidad: 0, imagen: '', craftsTo: [], craftsFrom: [] });
+
+const ItemView = ({ item, onEdit, canEdit, onDelete, deleting }: { item: Item; onEdit: () => void; canEdit: boolean; onDelete?: () => void; deleting?: boolean }) => {
   const rarity = rarityClass(item.rareza);
   const effectDescriptions = useNamedEffectDescriptions();
 
@@ -94,6 +111,11 @@ const ItemView = ({ item, onEdit, canEdit }: { item: Item; onEdit: () => void; c
       {canEdit && (
         <div className="item-edit__actions">
           <button type="button" className="item-edit__btn" onClick={onEdit}>Editar</button>
+          {item.custom && onDelete && (
+            <button type="button" className="item-edit__btn item-edit__btn--ghost" disabled={deleting} onClick={onDelete} title={'Borra este \u00edtem a\u00f1adido desde la app (sin copias en stock, sin equipar y fuera de recetas)'}>
+              {deleting ? 'Borrando\u2026' : 'Eliminar objeto'}
+            </button>
+          )}
         </div>
       )}
     </>
@@ -111,6 +133,8 @@ type FormProps = {
   onLolChange: (lol: 'AD' | 'AP', key: string, value: string) => void;
   onSave: () => void;
   onCancel: () => void;
+  /** Formulario de \u00edtem nuevo: nombre e imagen editables. */
+  creating?: boolean;
 };
 
 /** Modal (encima del editor del item) para la velocidad de habilidades solo b\u00e1sicas / solo definitiva. */
@@ -161,26 +185,42 @@ const HasteModal = ({ basic, ult, saving, onBasic, onUlt, onClose }: {
   );
 };
 
-const ItemForm = ({ item, draft, saving, error, onChange, onStatChange, onLolChange, onSave, onCancel }: FormProps) => {
+const ItemForm = ({ item, draft, saving, error, onChange, onStatChange, onLolChange, onSave, onCancel, creating = false }: FormProps) => {
   // Velocidad de habilidades: «Ab haste» es la global; el engranaje abre la de solo b\u00e1sicas (Q/W/E) / solo definitiva (R).
   const hasteScopedCount = [HASTE_BASIC_KEY, HASTE_ULT_KEY].filter(key => { const text = (draft.stats[key] ?? '').trim(); return !!text && Number(text.replace(',', '.')) !== 0; }).length;
   const [hasteOpen, setHasteOpen] = useState(false);
-  const rarities = RARITIES.includes(draft.rareza) || !draft.rareza ? RARITIES : [draft.rareza, ...RARITIES];
+  const rarities = knownRarities();
 
   return (
     <div className="item-edit">
-      <h2 className="modal-title">{item.nombre}</h2>
+      <h2 className="modal-title">{creating ? 'A\u00f1adir objeto' : item.nombre}</h2>
       <p className="item-edit__hint">
-        El nombre no se edita: los jugadores, las builds y las recetas guardan el ítem por su nombre.
+        {creating
+          ? 'El nombre no se podr\u00e1 cambiar despu\u00e9s: los jugadores, las builds y las recetas guardan el \u00edtem por su nombre. Empieza con 0 copias y sin receta.'
+          : 'El nombre no se edita: los jugadores, las builds y las recetas guardan el ítem por su nombre.'}
       </p>
 
+      {creating && (
+        <label className="item-field">
+          <span>Nombre</span>
+          <input type="text" maxLength={80} value={draft.nombre} placeholder={'p. ej. Espada prism\u00e1tica'} disabled={saving} autoFocus onChange={e => onChange({ nombre: e.target.value })} />
+        </label>
+      )}
+      {creating && (
+        <label className="item-field">
+          <span>{'Imagen (URL, opcional)'}</span>
+          <input type="text" maxLength={500} value={draft.imagen} placeholder={'https://\u2026/icono.png'} disabled={saving} onChange={e => onChange({ imagen: e.target.value })} />
+        </label>
+      )}
+
       <label className="item-field">
-        <span>Rareza</span>
-        <select value={draft.rareza} disabled={saving} onChange={e => onChange({ rareza: e.target.value })}>
+        <span>{'Rareza / tipo'}</span>
+        <input type="text" list="item-rarity-options" maxLength={40} value={draft.rareza} placeholder={'Prismatico, Legendario\u2026 o una nueva'} disabled={saving} onChange={e => onChange({ rareza: e.target.value })} />
+        <datalist id="item-rarity-options">
           {rarities.map(rarity => (
-            <option key={rarity} value={rarity}>{rarity}</option>
+            <option key={rarity} value={rarity} />
           ))}
-        </select>
+        </datalist>
       </label>
 
       <label className="item-field">
@@ -340,17 +380,18 @@ const ItemForm = ({ item, draft, saving, error, onChange, onStatChange, onLolCha
   );
 };
 
-const ItemDetailModal = ({ item, onClose, onSaved, readOnly = false }: Props) => {
+const ItemDetailModal = ({ item, onClose, onSaved, readOnly = false, creating = false, onDeleted }: Props) => {
   const hasEditAccess = useCanEdit();
   const canEdit = hasEditAccess && !readOnly;
-  const [editing, setEditing] = useState(false);
+  const [editing, setEditing] = useState(creating);
+  const [deleting, setDeleting] = useState(false);
   const [draft, setDraft] = useState<ItemDraft>(() => itemToDraft(item));
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const requestClose = useCallback(() => {
     if (saving) return;
-    if (editing) {
+    if (editing && !creating) {
       setError(null);
       setEditing(false);
       return;
@@ -365,8 +406,25 @@ const ItemDetailModal = ({ item, onClose, onSaved, readOnly = false }: Props) =>
   };
 
   const cancelEditing = () => {
+    if (creating) { onClose(); return; }
     setError(null);
     setEditing(false);
+  };
+
+  const remove = async () => {
+    if (deleting || !item.custom) return;
+    if (!window.confirm(`\u00bfBorrar el objeto \u00ab${item.nombre}\u00bb? No se puede deshacer (solo si no tiene copias, no est\u00e1 equipado y no est\u00e1 en ninguna receta).`)) return;
+    setDeleting(true);
+    setError(null);
+    try {
+      await deleteItem(item.nombre);
+      onDeleted?.(item.nombre);
+      onClose();
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : 'No se pudo borrar');
+    } finally {
+      setDeleting(false);
+    }
   };
 
   const save = async () => {
@@ -382,6 +440,13 @@ const ItemDetailModal = ({ item, onClose, onSaved, readOnly = false }: Props) =>
     setSaving(true);
     setError(null);
     try {
+      if (creating) {
+        const nombre = draft.nombre.trim();
+        if (!nombre) throw new Error('El \u00edtem necesita un nombre');
+        const saved = await createItem(nombre, draft.imagen.trim(), update);
+        onSaved?.(saved);
+        return;
+      }
       const saved = await saveItemUpdate(item.nombre, update);
       onSaved?.(saved);
       setEditing(false);
@@ -420,9 +485,13 @@ const ItemDetailModal = ({ item, onClose, onSaved, readOnly = false }: Props) =>
             }))}
             onSave={() => { void save(); }}
             onCancel={cancelEditing}
+            creating={creating}
           />
         ) : (
-          <ItemView item={item} onEdit={startEditing} canEdit={canEdit} />
+          <>
+            <ItemView item={item} onEdit={startEditing} canEdit={canEdit} onDelete={() => { void remove(); }} deleting={deleting} />
+            {error && <p className="item-edit__error">{error}</p>}
+          </>
         )}
         {!editing && (
           <button type="button" className="item-edit__btn item-edit__btn--ghost" onClick={requestClose} autoFocus>

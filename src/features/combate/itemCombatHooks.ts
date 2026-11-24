@@ -1,17 +1,19 @@
 import { logCombat } from './combatConsole';
-import { outOfCombatOk } from './championCombat';
+import { noDamageOk, outOfCombatOk } from './championCombat';
 import type { CombatBonus, CombatParticipant, SourcedEffectInput } from '../../data/combat';
 import { participantChampion } from '../../data/combatSheet';
 import { PLAYERS } from '../../data/players';
 import type { NamedEffectData } from '../../data/namedEffectDescriptions';
 import { equippedItems } from './combatBonuses';
 import { abilityBreakSource, rankValue } from '../../data/abilityMechanics';
-import { activeNamedEffects, fireEffectRules, participantContext, selfHpOk, VULNERABLE_PREFIX, poolAmount, rangedFactor, rangedNote, ruleAmount, type EffectCallbacks, type EffectTriggerName } from './effectRules';
+import { activeNamedEffects, combatExtraLines, effectCounterMax, fireEffectRules, minScalingCheck, participantContext, selfHpOk, SHIELD_CUT_PREFIX, VULNERABLE_PREFIX, poolAmount, rangedFactor, rangedNote, ruleAmount, type EffectCallbacks, type EffectContext, type EffectTriggerName } from './effectRules';
 import type { ResultChip } from './combatResult';
 import { participantAbilities } from './abilityRules';
 import { participantHp, type TargetDamage } from './combatHp';
 import type { Item } from '../../data/items';
 import { newBonusId } from './combatBonuses';
+import { ruleMatchesRange, type EffectRule } from '../../data/effectBonus';
+import { isMelee, parseLinkSource } from './effectRules';
 
 /** Ítems equipados del participante (player, campeón o ficha). */
 export function participantItems(participant: CombatParticipant): Item[] {
@@ -42,11 +44,20 @@ export function isImmobilizingEffectName(name: string): boolean {
   return IMMOBILIZE_KEYS.some(key => folded.includes(key)) || IMMOBILIZE_EXTRA.some(key => folded.includes(key));
 }
 
-/** % de Vulnerable del objetivo (estados de reglas «Vulnerable» activos; distintos efectos se suman, el mismo se renueva). */
-export function vulnerablePct(participant: CombatParticipant): number {
+/**
+ * % de Vulnerable del objetivo (estados de reglas «Vulnerable» activos; distintos efectos se suman, el mismo se renueva).
+ * Los que llevan tipos (source vuln:<efecto>|magic) solo cuentan con un golpe de esos tipos (Deshacer: m\u00e1gico).
+ */
+export function vulnerablePct(participant: CombatParticipant, damageType?: string, attackerId?: string): number {
   let total = 0;
   for (const effect of participant.effects ?? []) {
-    if ((effect.duration ?? 0) <= 0 || !(effect.source ?? '').startsWith(VULNERABLE_PREFIX)) continue;
+    const source = effect.source ?? '';
+    if ((effect.duration ?? 0) <= 0 || !source.startsWith(VULNERABLE_PREFIX)) continue;
+    const bar = source.lastIndexOf('|');
+    // \u00abSolo de quien lo aplica\u00bb (vuln:<efecto>@<portador>): solo cuenta con el da\u00f1o de ese portador.
+    const at = source.indexOf('@');
+    if (at >= 0 && source.slice(at + 1, bar > at ? bar : source.length) !== attackerId) continue;
+    if (bar >= 0 && !(damageType && source.slice(bar + 1).split(',').includes(damageType))) continue;
     if (typeof effect.value === 'number' && Number.isFinite(effect.value) && effect.value > 0) total += effect.value;
   }
   return Math.min(500, total);
@@ -64,6 +75,19 @@ export function isImmobilized(participant: CombatParticipant): boolean {
 }
 
 /** % de reducción de curación si el objetivo tiene Heridas graves (el valor del efecto, o 40 % si no hay). */
+/** \u00bfEstado de \u00abReducci\u00f3n de escudos recibidos\u00bb? (shieldcut:...) */
+export const isShieldCutSource = (source: string | undefined): boolean => (source ?? '').startsWith(SHIELD_CUT_PREFIX);
+/** % que se quita a los escudos que recibe (estados shieldcut activos): el mayor, no se suman (varios portadores). */
+export function shieldCutPct(participant: CombatParticipant): number {
+  let best = 0;
+  for (const effect of participant.effects ?? []) {
+    if (!isShieldCutSource(effect.source) || !((effect.duration ?? 0) > 0)) continue;
+    const value = typeof effect.value === 'number' && Number.isFinite(effect.value) ? effect.value : 0;
+    best = Math.max(best, Math.min(99, value));
+  }
+  return best;
+}
+
 export function grievousCutPct(participant: CombatParticipant): number {
   for (const effect of participant.effects ?? []) {
     if (fold(effect.name ?? '').includes('heridas graves')) {
@@ -78,6 +102,61 @@ export function grievousCutPct(participant: CombatParticipant): number {
     }
   }
   return 0;
+}
+
+/**
+ * Reglas de v\u00ednculo de los portadores que han vinculado a este participante (Sacrificio): \u00abRedirige\u00bb (con tipo de da\u00f1o, y
+ * \u00ab% de vida por encima de\u00bb del portador) o \u00abCura\u00bb. Portadores vivos; vinculo activo (estado link:<efecto>@<portador>).
+ */
+export type LinkPlan = { bearer: CombatParticipant; pct: number; name: string; base: string; championTargetsOnly: boolean; /** \u00abPregunta antes de aplicar\u00bb (Sacrificio: \u00bfentra en el portador? tirada a mano). */ confirmPrompt?: string };
+export function linkPlans(linked: CombatParticipant, participants: CombatParticipant[], data: NamedEffectData, kind: 'link-redirect' | 'link-heal', damageType?: 'physical' | 'magic' | 'true'): LinkPlan[] {
+  const out: LinkPlan[] = [];
+  for (const fx of linked.effects ?? []) {
+    if (!(fx.duration > 0)) continue;
+    const link = parseLinkSource(fx.source);
+    if (!link || link.bearerId === linked.id) continue;
+    const bearer = participants.find(p => p.id === link.bearerId);
+    if (!bearer || bearer.defeated) continue;
+    const hp = participantHp(bearer);
+    if (hp && hp.current <= 0) continue;
+    for (const effect of activeNamedEffects(participantItems(bearer), data)) {
+      for (const rule of effect.config.rules) {
+        if (rule.kind !== kind) continue;
+        if (rule.linkEffect && rule.linkEffect !== link.base) continue;
+        if (kind === 'link-redirect') {
+          if (!damageType) continue;
+          if (rule.damageTypes?.length ? !rule.damageTypes.includes(damageType) : damageType === 'true') continue;
+          if (rule.hpAbovePct != null && hp && typeof hp.max === 'number' && hp.max > 0 && !((hp.current / hp.max) * 100 > rule.hpAbovePct)) continue;
+        }
+        const pct = Math.max(0, Math.min(100, typeof rule.flat === 'number' ? rule.flat : 0));
+        if (!pct) continue;
+        out.push({ bearer, pct, name: effect.name, base: link.base, championTargetsOnly: rule.championTargetsOnly === true, ...(rule.confirmPrompt ? { confirmPrompt: rule.confirmPrompt } : {}) });
+      }
+    }
+  }
+  return out;
+}
+
+/**
+ * \u00abDiferir da\u00f1o recibido\u00bb (Ignorar el dolor): % del golpe (tras mitigaciones) que se guarda para recibirlo como da\u00f1o verdadero
+ * en turnos. Tipos: los de la regla (vac\u00edo = f\u00edsico y m\u00e1gico). Varios efectos: el mayor (no se suman). null = nada.
+ */
+export function incomingDeferPlan(participant: CombatParticipant, data: NamedEffectData, level: number, damageType: 'physical' | 'magic' | 'true'): { pct: number; turns: number; base: string; name: string } | null {
+  let best: { pct: number; turns: number; base: string; name: string } | null = null;
+  let melee: boolean | undefined;
+  for (const effect of activeNamedEffects(participantItems(participant), data)) {
+    for (const rule of effect.config.rules) {
+      if (rule.kind !== 'defer-damage') continue;
+      if (rule.damageTypes?.length ? !rule.damageTypes.includes(damageType) : damageType === 'true') continue;
+      melee ??= isMelee(participant, level);
+      if (!ruleMatchesRange(rule, melee)) continue;
+      const pct = Math.max(0, Math.min(100, typeof rule.flat === 'number' ? rule.flat : 0));
+      if (!pct) continue;
+      const turns = Math.max(1, Math.min(99, Math.round(rule.duration && rule.duration > 0 ? rule.duration : 2)));
+      if (!best || pct > best.pct) best = { pct, turns, base: effect.base, name: effect.name };
+    }
+  }
+  return best;
 }
 
 /** Suma la reducción de daño de las reglas de los ítems (plating: 10% de AA, etc.). */
@@ -198,6 +277,8 @@ export function damageAmpRules(
       if (rule.targetHpBelowPct != null && !(hpPct < rule.targetHpBelowPct)) continue;
       if (rule.championTargetsOnly && target.kind !== 'champion' && target.kind !== 'player') continue;
       if (!outOfCombatOk(rule, context?.ctx.outOfCombatTurns)) continue;
+      if (!noDamageOk(rule, context?.ctx.damageTakenTurns)) continue;
+      if (context && !minScalingCheck(rule, context.ctx).ok) continue;
       if (!selfHpOk(rule, context?.ctx)) continue;
       // Vida adicional del objetivo (Recuerdos de lord Dominik): +1% cada X (hacia abajo), hasta el tope.
       if (rule.ampPerTargetBonusHp && rule.ampPerTargetBonusHp > 0) {
@@ -219,9 +300,25 @@ export function damageAmpRules(
         out.push({ name: effect.name, pct: Math.round(per * stacks * 100) / 100, why: `${stacks} carga${stacks === 1 ? '' : 's'} \u00d7 ${per}%`, stacked: true });
         break;
       }
-      const pct = context ? ruleAmount(rule, context.ctx) : (rule.flat ?? 0);
+      // \u00abSiempre\u00bb con contador del efecto (Corrupci\u00f3n del Vac\u00edo): \u00abRequiere el m\u00e1ximo de otra regla\u00bb = contador lleno;
+      // \u00abEscala con el contador\u00bb = % \u00d7 contador / m\u00e1ximo (a 0 no se aplica).
+      let ampCtx = context?.ctx;
+      let counterWhy = '';
+      if (context && (rule.counterScale || rule.requiresMaxStacks) && effect.config.rules.some(other => other.kind === 'effect-counter')) {
+        const count = Math.max(0, context.ctx.effectCounters?.[effect.base] ?? 0);
+        const max = effectCounterMax(effect, context.ctx.level);
+        if (rule.requiresMaxStacks && count < max) continue;
+        if (rule.counterScale && !(count > 0)) continue;
+        ampCtx = { ...context.ctx, effectCounter: count, effectCounterMax: max };
+        counterWhy = `${Math.round(count * 100) / 100}/${Math.round(max * 100) / 100} cargas`;
+      }
+      const pct = ampCtx ? Math.round(ruleAmount(rule, ampCtx) * 100) / 100 : (rule.flat ?? 0);
       if (!(pct > 0)) continue;
       seen.add(effect.base);
+      if (counterWhy) {
+        out.push({ name: effect.name, pct, why: counterWhy, stacked: true });
+        break;
+      }
       const selfPct = Math.round(context?.ctx.hpPct ?? 100);
       const selfWhy = rule.hpAbovePct != null ? `tu vida ${selfPct}% > ${rule.hpAbovePct}%` : rule.hpBelowPct != null ? `tu vida ${selfPct}% < ${rule.hpBelowPct}%` : '';
       out.push({ name: effect.name, pct, why: rule.targetHpBelowPct != null ? `vida ${Math.round(hpPct)}% < ${rule.targetHpBelowPct}%` : selfWhy || 'siempre' });
@@ -244,13 +341,15 @@ export type ReactiveHooks = {
 
 /** Dispara reglas reactivas (al recibir daño, vida baja, cada turno, al recibir un AA) del portador. */
 export async function fireReactiveItemEffects(
-  trigger: Extract<EffectTriggerName, 'each-turn' | 'hp-below' | 'on-damage-taken' | 'on-attacked' | 'on-ultimate-use' | 'on-enemy-ultimate-use' | 'combat-start' | 'combat-entry' | 'when-ready' | 'on-survived-hit' | 'on-death' | 'on-ally-heal-shield'>,
+  trigger: Extract<EffectTriggerName, 'on-champion-combat' | 'each-turn' | 'hp-below' | 'on-damage-taken' | 'on-attacked' | 'on-ultimate-use' | 'on-enemy-ultimate-use' | 'combat-start' | 'combat-entry' | 'when-ready' | 'on-survived-hit' | 'on-death' | 'on-ally-heal-shield'>,
   bearer: CombatParticipant,
   hooks: ReactiveHooks,
   targetIds: string[] = [],
   incomingDamage = 0,
   /** Tipo y autor del da\u00f1o recibido (\u00abSolo da\u00f1o recibido de...\u00bb). */
   incoming?: { type?: 'physical' | 'magic' | 'true'; fromId?: string },
+  /** Datos extra del disparo (\u00abAl curar o escudar a un aliado\u00bb: cura / escudo dado). */
+  extraCtx?: Partial<EffectContext>,
 ): Promise<CombatBonus[] | undefined> {
   const items = participantItems(bearer);
   const baseCtx = participantContext(bearer, hooks.level);
@@ -259,10 +358,15 @@ export async function fireReactiveItemEffects(
   if (!effects.length) return undefined;
   const base = participantContext(bearer, hooks.level);
   if (!base) return undefined;
+  // \u00abRequiere (escalado) \u2265 X\u00bb y escalados con la vida m\u00e1x.: con las stats completas (reglas \u00abSiempre\u00bb y cargas incluidas;
+  // Vitalidad de Warmog cuenta para el Coraz\u00f3n de Warmog, Mataencantos, Renacer...).
+  const needsFull = effects.some(effect => effect.config.rules.some(rule => rule.trigger === trigger && (rule.minScaling || rule.ratios?.some(ratio => ratio.stat === 'hp'))));
+  const fullStats = needsFull ? participantContext(bearer, hooks.level, combatExtraLines(bearer, hooks.level, hooks.effectData))?.ctx.stats : undefined;
+  const ctxBase = fullStats ? { ...base.ctx, fullStats } : base.ctx;
   const result = await fireEffectRules({
     trigger,
     effects,
-    ctx: base.ctx,
+    ctx: extraCtx ? { ...ctxBase, ...extraCtx } : ctxBase,
     bonuses: bearer.bonuses,
     targetIds,
     participants: hooks.participants,
@@ -275,7 +379,7 @@ export async function fireReactiveItemEffects(
   });
   if (result.log.length || result.notes.length || result.manual.length) {
     logCombat({
-      title: trigger === 'each-turn' ? `Pasivas de turno · ${bearer.name}` : trigger === 'on-ultimate-use' ? `R · ${bearer.name}` : trigger === 'on-ally-heal-shield' ? `Cura / escudo a un aliado · ${bearer.name}` : `Ítems · ${bearer.name}`,
+      title: trigger === 'each-turn' ? `Pasivas de turno · ${bearer.name}` : trigger === 'on-ultimate-use' ? `R · ${bearer.name}` : trigger === 'on-ally-heal-shield' ? `Cura / escudo a un aliado · ${bearer.name}` : trigger === 'on-champion-combat' ? `Combate con campeones · ${bearer.name}` : `Ítems · ${bearer.name}`,
       actor: bearer.name,
       lines: [...result.log, ...result.manual.map(text => `${text} (a mano)`)],
     });
@@ -283,8 +387,6 @@ export async function fireReactiveItemEffects(
   return result.changed ? result.bonuses : undefined;
 }
 
-/** Disparador "Al infligir daño ..." según el tipo de daño hecho. */
-const DEAL_TRIGGER = { physical: 'on-deal-physical', magic: 'on-deal-magic', true: 'on-deal-true' } as const;
 const DEAL_LABEL = { physical: 'físico', magic: 'mágico', true: 'verdadero' } as const;
 
 /**
@@ -298,10 +400,9 @@ export async function fireDealtDamageEffects(
   dealt: number,
   hooks: ReactiveHooks,
   /** stackOnly: da\u00f1o de reglas de \u00edtems (fromRule): solo \u00abAl infligir da\u00f1o o aplicar control\u00bb. */
-  opts?: { stackOnly?: boolean },
+  opts?: { stackOnly?: boolean; /** Da\u00f1o antes de las reducciones del objetivo (escalado \u00abDa\u00f1o antes de mitigaci\u00f3n\u00bb). */ preMitigation?: number },
 ): Promise<{ bonuses?: CombatBonus[]; undo?: () => Promise<void> }> {
-  const typed = DEAL_TRIGGER[damageType];
-  if (!typed || !(dealt > 0)) return {};
+  if (!DEAL_LABEL[damageType] || !(dealt > 0)) return {};
   const base = participantContext(attacker, hooks.level);
   if (!base) return {};
   const all = [...activeNamedEffects(participantItems(attacker), hooks.effectData), ...base.abilityEffects];
@@ -309,14 +410,26 @@ export async function fireDealtDamageEffects(
   let changed = false;
   const undos: (() => Promise<void>)[] = [];
   // Una vez por instancia de daño: primero «Al infligir daño <tipo>» y luego «Al infligir daño» (cualquier tipo).
-  const dealTriggers: ('on-deal-physical' | 'on-deal-magic' | 'on-deal-true' | 'on-deal-any' | 'on-deal-or-cc')[] = opts?.stackOnly ? ['on-deal-or-cc'] : [typed, 'on-deal-any', 'on-deal-or-cc'];
+  // Da\u00f1o de reglas de \u00edtems (stackOnly): \u00abAl infligir da\u00f1o o aplicar control\u00bb y las \u00abAl infligir da\u00f1o\u00bb con \u00abTambi\u00e9n con da\u00f1o de \u00edtems\u00bb.
+  const dealTriggers: ('on-deal-any' | 'on-deal-or-cc')[] = opts?.stackOnly ? ['on-deal-or-cc', 'on-deal-any'] : ['on-deal-any', 'on-deal-or-cc'];
+  // \u00abTipo de da\u00f1o infligido\u00bb de la regla: las que no incluyen este tipo no saltan (ni gastan el CD).
+  const typed = all.map(effect => (effect.config.rules.some(rule => rule.dealtDamageTypes?.length && !rule.dealtDamageTypes.includes(damageType))
+    ? { ...effect, config: { ...effect.config, rules: effect.config.rules.map(rule => (rule.dealtDamageTypes?.length && !rule.dealtDamageTypes.includes(damageType) ? { ...rule, trigger: 'deal-type-off' as EffectRule['trigger'] } : rule)) } }
+    : effect));
   for (const trigger of dealTriggers) {
-    const effects = all.filter(effect => effect.config.rules.some(rule => rule.trigger === trigger));
+    const pool = opts?.stackOnly && trigger === 'on-deal-any'
+      ? typed.filter(effect => effect.config.rules.some(rule => rule.trigger === 'on-deal-any' && rule.dealItemDamage)).map(effect => ({
+        ...effect,
+        // Las dem\u00e1s reglas \u00abAl infligir da\u00f1o\u00bb de ese efecto no saltan con da\u00f1o de \u00edtems (se conserva el orden de las reglas).
+        config: { ...effect.config, rules: effect.config.rules.map(rule => (rule.trigger === 'on-deal-any' && !rule.dealItemDamage ? { ...rule, trigger: 'item-damage-off' as EffectRule['trigger'] } : rule)) },
+      }))
+      : typed;
+    const effects = pool.filter(effect => effect.config.rules.some(rule => rule.trigger === trigger));
     if (!effects.length) continue;
     const result = await fireEffectRules({
       trigger,
       effects,
-      ctx: { ...base.ctx, dealt },
+      ctx: { ...base.ctx, dealt, ...(opts?.preMitigation ? { preMitigation: opts.preMitigation } : {}) },
       bonuses,
       targetIds: [targetId],
       participants: hooks.participants,
@@ -328,12 +441,47 @@ export async function fireDealtDamageEffects(
     if (result.changed) { bonuses = result.bonuses; changed = true; }
     undos.push(...result.undos);
     const lines = result.log.map(line => line.replace(/ recibido\b/g, ' infligido'));
-    if (lines.length) logCombat({ title: trigger === 'on-deal-or-cc' ? `Al infligir da\u00f1o o aplicar control \u2014 ${attacker.name}` : `Al infligir daño${trigger === 'on-deal-any' ? '' : ` ${DEAL_LABEL[damageType]}`} — ${attacker.name}`, actor: attacker.name, lines });
+    if (lines.length) logCombat({ title: trigger === 'on-deal-or-cc' ? `Al infligir da\u00f1o o aplicar control \u2014 ${attacker.name}` : `Al infligir daño ${DEAL_LABEL[damageType]} — ${attacker.name}`, actor: attacker.name, lines });
   }
   return {
     ...(changed && bonuses ? { bonuses } : {}),
     ...(undos.length ? { undo: async () => { for (const undo of undos.reverse()) await undo(); } } : {}),
   };
+}
+
+/**
+ * Al RECIBIR un control (estado de CC) de un enemigo: reglas \u00abAl recibir control\u00bb del controlado (Firmeza: +2 al ser inmovilizado).
+ * fromId = quien lo aplica (sin dato: \u00abSolo de campeones\u00bb pregunta). immobilizing: para \u00abSolo inmovilizaciones\u00bb.
+ */
+export async function fireCcTakenEffects(
+  target: CombatParticipant,
+  fromId: string | undefined,
+  immobilizing: boolean,
+  ccName: string,
+  hooks: ReactiveHooks,
+): Promise<CombatBonus[] | undefined> {
+  const base = participantContext(target, hooks.level);
+  if (!base) return undefined;
+  const all = [...activeNamedEffects(participantItems(target), hooks.effectData), ...base.abilityEffects];
+  const skip = (rule: EffectRule) => rule.trigger === 'on-cc-taken' && !!rule.ccImmobilizeOnly && !immobilizing;
+  const effects = all
+    .filter(effect => effect.config.rules.some(rule => rule.trigger === 'on-cc-taken' && !skip(rule)))
+    .map(effect => (effect.config.rules.some(skip) ? { ...effect, config: { ...effect.config, rules: effect.config.rules.map(rule => (skip(rule) ? { ...rule, trigger: 'cc-taken-off' as EffectRule['trigger'] } : rule)) } } : effect));
+  if (!effects.length) return undefined;
+  const result = await fireEffectRules({
+    trigger: 'on-cc-taken',
+    effects,
+    ctx: base.ctx,
+    bonuses: target.bonuses,
+    targetIds: fromId ? [fromId] : [],
+    participants: hooks.participants,
+    level: hooks.level,
+    callbacks: hooks.callbacks,
+    bearer: { id: target.id, name: target.name },
+    incomingFromId: fromId,
+  });
+  if (result.log.length) logCombat({ title: `Al recibir control (${ccName}) \u2014 ${target.name}`, actor: target.name, lines: result.log });
+  return result.changed ? result.bonuses : undefined;
 }
 
 /**
@@ -541,18 +689,28 @@ export function expiredPendingByPrefix(before: CombatBonus[] | undefined, after:
   return (before ?? []).filter(old => old.stat === 'buff' && (old.source ?? '').startsWith(prefix) && !(after ?? []).some(bonus => bonus.source === old.source));
 }
 
-/** Daño de ítem retrasado (Redención): al empezar el turno del lanzador, golpea a los marcados. */
+/** Marca de da\u00f1o retrasado: pending-dmg:<efecto>[|tipo][|area]:<objetivo> (tipo de da\u00f1o y \u00absi muere antes, a los de alrededor\u00bb). */
+export function pendingDamageMeta(source: string | undefined): { targetId?: string; damageType?: 'physical' | 'magic' | 'true'; area: boolean } {
+  const text = source ?? '';
+  if (!text.startsWith('pending-dmg:')) return { area: false };
+  const cut = text.lastIndexOf(':');
+  const parts = text.slice('pending-dmg:'.length, cut).split('|');
+  const damageType = parts.find((part): part is 'physical' | 'magic' | 'true' => part === 'physical' || part === 'magic' || part === 'true');
+  return { targetId: text.slice(cut + 1) || undefined, ...(damageType ? { damageType } : {}), area: parts.includes('area') };
+}
+
+/** Daño de ítem retrasado (Redención, Turbonada): al empezar el turno del lanzador, golpea a los marcados (con su tipo si lo lleva). */
 export async function firePendingItemDamage(
   casterId: string,
   expired: CombatBonus[],
-  damageFn: (targetId: string, amount: number) => Promise<unknown>,
+  damageFn: (targetId: string, amount: number, damageType?: 'physical' | 'magic' | 'true') => Promise<unknown>,
 ): Promise<void> {
   const lines: string[] = [];
   for (const marker of expired) {
-    const source = marker.source ?? '';
-    const targetId = source.split(':').pop();
+    const meta = pendingDamageMeta(marker.source);
+    const targetId = meta.targetId;
     if (!targetId) continue;
-    await damageFn(targetId, marker.amount);
+    await damageFn(targetId, marker.amount, meta.damageType);
     lines.push(`${marker.label ?? targetId}: ${marker.amount} de daño (retraso cumplido)`);
   }
   if (lines.length) logCombat({ title: 'Daño retrasado de ítem', actor: '', lines });

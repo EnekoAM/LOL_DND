@@ -6,9 +6,9 @@ import { LOL_SCALE_KINDS, ruleLolAdAp, type EffectBonusConfig, type EffectRule }
  * Se guarda la misma forma de siempre (EffectBonusConfig): el combate no cambia.
  */
 
-export const FORMULA_KINDS: readonly string[] = ['stat', 'damage', 'heal', 'shield', 'shield-magic', 'shield-physical', 'temp-hp', 'mana', 'attack-speed', 'move-speed', 'vigor', 'damage-reduction', 'damage-amp', 'vulnerable', 'burn', 'cost-amp'];
+export const FORMULA_KINDS: readonly string[] = ['stat', 'damage', 'heal', 'shield', 'shield-magic', 'shield-physical', 'temp-hp', 'mana', 'attack-speed', 'move-speed', 'effect-counter', 'vigor', 'damage-reduction', 'damage-amp', 'vulnerable', 'burn', 'cost-amp', 'on-hit-buff', 'shield-cut'];
 /** Disparadores con objetivo enemigo (para \u00abSolo si el objetivo es un campe\u00f3n\u00bb). */
-export const TARGET_TRIGGERS: readonly string[] = ['on-hit', 'on-attack', 'on-ability-hit', 'on-ability-damage', 'on-cc', 'on-deal-any', 'on-deal-physical', 'on-deal-magic', 'on-deal-true', 'on-deal-or-cc', 'energized-max'];
+export const TARGET_TRIGGERS: readonly string[] = ['on-hit', 'on-attack', 'on-ability-hit', 'on-ability-damage', 'on-cc', 'on-deal-any', 'on-deal-or-cc', 'energized-max'];
 export const STACK_KINDS: readonly string[] = ['stat', 'attack-speed', 'move-speed'];
 
 type RuleKey = keyof EffectRule;
@@ -18,36 +18,59 @@ export const hasValue = (value: unknown): boolean =>
   value !== undefined && value !== null && value !== '' && value !== false && !(Array.isArray(value) && value.length === 0);
 
 /** \u00bfEl campo se usa en combate con este \u00abCu\u00e1ndo\u00bb / \u00abQu\u00e9\u00bb? */
-export function ruleFieldApplies(field: RuleKey, rule: Pick<EffectRule, 'trigger' | 'kind'>): boolean {
+export function ruleFieldApplies(field: RuleKey, rule: Pick<EffectRule, 'trigger' | 'kind' | 'appliesTo'>): boolean {
   const kind = rule.kind;
   switch (field) {
     case 'hpBelowPct': return rule.trigger === 'hp-below' || kind === 'execute' || rule.trigger === 'always';
     case 'hpAbovePct': return rule.trigger === 'always';
-    case 'takenDamageTypes': case 'takenFromChampionsOnly': return rule.trigger === 'on-damage-taken' || rule.trigger === 'on-attacked';
+    case 'takenDamageTypes': return rule.trigger === 'on-damage-taken' || rule.trigger === 'on-attacked';
+    case 'takenFromChampionsOnly': return rule.trigger === 'on-damage-taken' || rule.trigger === 'on-attacked' || rule.trigger === 'on-cc-taken';
     case 'targetHpBelowPct': return kind === 'execute' || kind === 'status' || kind === 'damage' || kind === 'damage-amp';
-    case 'damageTypes': case 'ampSource': return kind === 'damage-amp';
+    case 'damageTypes': return kind === 'damage-amp' || kind === 'vulnerable' || kind === 'defer-damage' || kind === 'link-redirect';
+    case 'ampSource': return kind === 'damage-amp';
     // critPotencyPct no va aqui: lo lee itemCombatHooks por id (Llamasombria es un estado).
     case 'selfMissingHpScale': return FORMULA_KINDS.includes(kind);
-    case 'lifeSteal': case 'healFromDealtPct': case 'missingHpScalePct': case 'pulseEachTurn':
+    case 'lifeSteal': case 'healFromDealtPct': case 'missingHpScalePct': case 'pulseEachTurn': case 'critRoll': case 'applyOnHit':
       return kind === 'damage';
-    case 'damageType': return kind === 'damage' || kind === 'burn';
+    case 'damageType': return kind === 'damage' || kind === 'burn' || kind === 'on-hit-buff';
     // Dados: da\u00f1o y Bonus de stat (AD / AP del LoL en dados d6).
     case 'dice': case 'lolDice': return kind === 'damage' || kind === 'stat';
     case 'fromDamagePct': case 'fromManaSpentPct': return kind === 'heal' || kind === 'mana';
     case 'vs': return kind === 'damage-reduction';
     case 'action': return kind === 'extra-action';
+    case 'overflowAt': case 'overflowAction': return kind === 'stat';
     case 'slowPct': return kind === 'slow';
-    case 'statusName': case 'spellShield': return kind === 'status';
+    case 'statusName': return kind === 'status' || kind === 'link-ally' || kind === 'shield-cut' || kind === 'vulnerable' || (STACK_KINDS.includes(kind) && ['target', 'area', 'nearby'].includes(rule.appliesTo ?? ''));
+    case 'spellShield': return kind === 'status';
+    case 'cutActiveShields': return kind === 'shield-cut';
+    case 'counterName': case 'counterMaxPerLevel': return kind === 'effect-counter';
+    case 'excludeBearer': return ['heal', 'shield', 'shield-magic', 'shield-physical', 'temp-hp', 'on-hit-buff', 'stat', 'attack-speed', 'move-speed', 'status'].includes(kind);
+    case 'eachDamagedTarget': return rule.trigger === 'on-ability-damage';
+    case 'chainWoundedAlly': return rule.trigger === 'on-ally-heal-shield' && ['heal', 'shield', 'shield-magic', 'shield-physical', 'temp-hp', 'stat', 'attack-speed', 'move-speed', 'status'].includes(kind);
+    case 'matchTriggerShield': return rule.trigger === 'on-ally-heal-shield' && (kind === 'shield' || kind === 'shield-magic' || kind === 'shield-physical');
+    case 'basicAttackOnly': return rule.trigger === 'on-hit';
+    case 'counterScale': case 'consumeCounter': return FORMULA_KINDS.includes(kind) && kind !== 'effect-counter';
+    case 'markedEffect': case 'markedChampionsMonstersOnly': return FORMULA_KINDS.includes(kind) && kind !== 'effect-counter';
+    case 'confirmPrompt': return true;
+    case 'clearEffect': return kind === 'clear-effect';
+    case 'linkEffect': return kind === 'link-redirect' || kind === 'link-heal';
+    case 'fromApplierOnly': case 'markAs': return kind === 'vulnerable';
+    case 'dealItemDamage': return rule.trigger === 'on-deal-any';
+    case 'dealtDamageTypes': return rule.trigger === 'on-deal-any' || rule.trigger === 'on-deal-or-cc' || rule.trigger === 'on-ability-damage';
     case 'count': return kind === 'extra-on-hit';
     case 'stat': return kind === 'stat';
     case 'halfAfterTurns': return kind === 'shield' || kind === 'shield-magic' || kind === 'shield-physical';
     case 'healOverTurns': return kind === 'heal';
     case 'lolScale': return LOL_SCALE_KINDS.includes(kind);
-    case 'permanent': case 'stacksPerTrigger': case 'decays': case 'stackValue': return STACK_KINDS.includes(kind);
-    case 'flat': case 'ratios': case 'perLevel': case 'levelFrom': return FORMULA_KINDS.includes(kind);
+    case 'stacksPerTrigger': return STACK_KINDS.includes(kind) || (kind === 'damage-amp' && rule.trigger !== 'always');
+    case 'permanent': case 'decays': case 'stackValue': return STACK_KINDS.includes(kind);
+    case 'flat': return FORMULA_KINDS.includes(kind) || kind === 'ability-points' || kind === 'defer-damage' || kind === 'link-redirect' || kind === 'link-heal';
+    case 'ratios': case 'perLevel': case 'levelFrom': return FORMULA_KINDS.includes(kind);
     case 'bounceStacks': case 'bounceLeftoverPct': case 'nonChampionFlat': return kind === 'damage';
-    case 'ccImmobilizeOnly': case 'ccSlowIfMelee': return rule.trigger === 'on-cc';
-    case 'championTargetsOnly': return TARGET_TRIGGERS.includes(rule.trigger) || kind === 'damage-amp';
+    case 'ccImmobilizeOnly': return rule.trigger === 'on-cc' || rule.trigger === 'on-cc-taken';
+    case 'ccSlowIfMelee': return rule.trigger === 'on-cc';
+    case 'championTargetsOnly': return TARGET_TRIGGERS.includes(rule.trigger) || kind === 'damage-amp' || kind === 'vulnerable' || kind === 'link-heal';
+    case 'largeMonstersOnly': case 'epicMonstersOnly': case 'championOrEpicOnly': return TARGET_TRIGGERS.includes(rule.trigger);
     case 'ampPerTargetBonusHp': case 'ampMaxPct': return kind === 'damage-amp';
     case 'multiEnemyChampionPct': return FORMULA_KINDS.includes(kind);
     case 'championTakedownOnly': return rule.trigger === 'on-takedown';
@@ -74,7 +97,7 @@ export function lolDiceStatOfRule(rule: Pick<EffectRule, 'kind' | 'stat' | 'dama
 export const ruleFieldVisible = (field: RuleKey, rule: EffectRule): boolean =>
   ruleFieldApplies(field, rule) || hasValue(rule[field]);
 
-const RULE_KEYS: RuleKey[] = ['lolScale', 'lolDice', 'healOverTurns', 'hpBelowPct', 'hpAbovePct', 'takenDamageTypes', 'takenFromChampionsOnly', 'targetHpBelowPct', 'lifeSteal', 'healFromDealtPct', 'dice', 'missingHpScalePct', 'selfMissingHpScale', 'pulseEachTurn', 'damageType', 'fromDamagePct', 'fromManaSpentPct', 'vs', 'action', 'slowPct', 'statusName', 'spellShield', 'count', 'stat', 'halfAfterTurns', 'permanent', 'stackValue', 'decays', 'stacksPerTrigger', 'flat', 'ratios', 'perLevel', 'levelFrom', 'auraRange', 'damageTypes', 'ccImmobilizeOnly', 'extendDuration', 'bounceStacks', 'bounceLeftoverPct', 'nonChampionFlat', 'counterOnly', 'championTakedownOnly', 'ccSlowIfMelee', 'championTargetsOnly', 'multiEnemyChampionPct', 'ampSource', 'ampPerTargetBonusHp', 'ampMaxPct', 'outOfCombatTurns', 'alternate', 'alternateName', 'pickTargets', 'critDamagePct', 'critCharges', 'critIfCritPct', 'critIfCritTruePct', 'overhealTempHpTurns'];
+const RULE_KEYS: RuleKey[] = ['lolScale', 'lolDice', 'healOverTurns', 'hpBelowPct', 'hpAbovePct', 'takenDamageTypes', 'dealtDamageTypes', 'chainWoundedAlly', 'matchTriggerShield', 'takenFromChampionsOnly', 'targetHpBelowPct', 'lifeSteal', 'healFromDealtPct', 'dice', 'missingHpScalePct', 'selfMissingHpScale', 'largeMonstersOnly', 'epicMonstersOnly', 'championOrEpicOnly', 'cutActiveShields', 'dealItemDamage', 'counterName', 'counterScale', 'consumeCounter', 'eachDamagedTarget', 'basicAttackOnly', 'counterMaxPerLevel', 'excludeBearer', 'pulseEachTurn', 'damageType', 'fromDamagePct', 'fromManaSpentPct', 'vs', 'action', 'slowPct', 'statusName', 'spellShield', 'count', 'stat', 'halfAfterTurns', 'permanent', 'stackValue', 'decays', 'stacksPerTrigger', 'flat', 'ratios', 'perLevel', 'levelFrom', 'auraRange', 'damageTypes', 'ccImmobilizeOnly', 'extendDuration', 'bounceStacks', 'bounceLeftoverPct', 'nonChampionFlat', 'counterOnly', 'championTakedownOnly', 'ccSlowIfMelee', 'championTargetsOnly', 'multiEnemyChampionPct', 'ampSource', 'ampPerTargetBonusHp', 'ampMaxPct', 'outOfCombatTurns', 'critRoll', 'applyOnHit', 'nearbyMax', 'markedEffect', 'markedChampionsMonstersOnly', 'confirmPrompt', 'fromApplierOnly', 'markAs', 'clearEffect', 'linkEffect', 'noDamageTurns', 'noDamageTurnsNonChampion', 'minScaling', 'alternate', 'alternateName', 'pickTargets', 'critDamagePct', 'critCharges', 'critIfCritPct', 'critIfCritTruePct', 'overhealTempHpTurns'];
 
 /** Al cambiar \u00abCu\u00e1ndo\u00bb o \u00abQu\u00e9\u00bb: se quitan los campos que ya no se usan (lo oculto no se guarda). */
 export function dropUnusedFields(rule: EffectRule): EffectRule {
@@ -185,9 +208,13 @@ export const FIELD_LABEL: Partial<Record<RuleKey, string>> = {
   hpBelowPct: 'Vida del portador por debajo de %',
   hpAbovePct: 'Vida del portador por encima de %',
   takenDamageTypes: 'Solo da\u00f1o recibido de tipo',
+  dealtDamageTypes: 'Solo da\u00f1o infligido de tipo',
   takenFromChampionsOnly: 'Solo da\u00f1o recibido de campeones',
   targetHpBelowPct: 'Solo si el objetivo tiene menos de % de vida',
   lifeSteal: 'Aplica robo de vida',
+  critRoll: 'Puede ser cr\u00edtico (como un AA)',
+  applyOnHit: 'Aplica efectos de impacto',
+  nearbyMax: 'M\u00e1ximo de cercanos',
   healFromDealtPct: 'Cura % del da\u00f1o hecho',
   dice: 'Dados',
   missingHpScalePct: 'Hasta +% seg\u00fan la vida que le falta al objetivo',
@@ -215,11 +242,35 @@ export const FIELD_LABEL: Partial<Record<RuleKey, string>> = {
   championTakedownOnly: 'Solo derribos de campeones',
   ccSlowIfMelee: 'Ralentizar cuenta si es cuerpo a cuerpo',
   championTargetsOnly: 'Solo si el objetivo es un campe\u00f3n',
+  largeMonstersOnly: 'Solo contra monstruos grandes',
+  epicMonstersOnly: 'Solo contra monstruos \u00e9picos',
+  championOrEpicOnly: 'Solo campeones o monstruos \u00e9picos',
+  cutActiveShields: 'Tambi\u00e9n reduce los escudos activos al aplicarse',
+  counterName: 'Nombre del contador',
+  counterScale: 'Escala con el contador del efecto',
+  markedEffect: 'Multiplica por los enemigos con tu efecto',
+  confirmPrompt: 'Pregunta antes de aplicar',
+  fromApplierOnly: 'Solo el da\u00f1o de quien lo aplica',
+  markAs: 'Pone la marca de otro efecto',
+  clearEffect: 'Efecto a quitar',
+  linkEffect: 'Efecto del v\u00ednculo',
+  markedChampionsMonstersOnly: 'Solo campeones y monstruos grandes / \u00e9picos',
+  consumeCounter: 'Gasta el contador',
+  eachDamagedTarget: 'A cada objetivo da\u00f1ado por la habilidad',
+  basicAttackOnly: 'Solo ataques b\u00e1sicos',
+  counterMaxPerLevel: 'M\u00e1ximo del contador por nivel',
+  excludeBearer: 'Sin el portador',
+  chainWoundedAlly: 'Al aliado m\u00e1s herido (otro)',
+  matchTriggerShield: 'Mismo tipo que el escudo que dispara',
+  dealItemDamage: 'Tambi\u00e9n con da\u00f1o de \u00edtems',
   multiEnemyChampionPct: '+% si hay m\u00e1s de un campe\u00f3n enemigo cerca (pregunta al aplicar)',
   ampSource: 'Solo da\u00f1o de',
   ampPerTargetBonusHp: '+1% cada X de vida adicional del objetivo',
   ampMaxPct: 'M\u00e1ximo (%)',
   outOfCombatTurns: 'Fuera de combate con campeones enemigos durante X turnos',
+  noDamageTurns: 'Sin recibir da\u00f1o en N turnos',
+  noDamageTurnsNonChampion: '... M turnos de no campeones',
+  minScaling: 'Requiere (escalado) \u2265 X',
   alternate: 'Alterna (golpe A / B)',
   alternateName: 'Nombre del golpe',
   pickTargets: 'Elegir objetivos al aplicar (\u00e1rea)',
@@ -250,8 +301,14 @@ export function ruleWarnings(rule: EffectRule, config: EffectBonusConfig, kindLa
   if (rule.onlyIf && rule.rangedPct != null) out.push(`Con \u00absolo ${rule.onlyIf === 'melee' ? 'cuerpo a cuerpo' : 'a distancia'}\u00bb el \u00ab% a distancia\u00bb no se usa.`);
   if (rule.kind === 'stat' && !rule.stat) out.push('Elige qu\u00e9 estad\u00edstica sube.');
   if (rule.kind === 'status' && !rule.statusName) out.push('Ponle nombre al estado.');
+  if ((rule.kind === 'link-redirect' || rule.kind === 'link-heal') && !(rule.flat && rule.flat > 0)) out.push('Pon el % (Fijo).');
+  if ((rule.kind === 'link-redirect' || rule.kind === 'link-heal') && rule.trigger !== 'always') out.push('Las reglas de v\u00ednculo van con \u00abSiempre\u00bb (se aplican al recibir / hacer cada golpe).');
+  if (rule.kind === 'link-ally' && rule.trigger !== 'on-use') out.push('\u00abV\u00ednculo con un aliado\u00bb va con \u00abAl usar\u00bb (activa).');
+  if (rule.kind === 'clear-effect' && !rule.clearEffect) out.push('Pon el id del efecto a quitar (p. ej. ignore-pain).');
+  if (rule.kind === 'defer-damage' && !(rule.flat && rule.flat > 0)) out.push('Pon el % de da\u00f1o que se difiere (Fijo).');
   if (rule.triggerAtMax && !rule.maxStacks) out.push('\u00abSolo al llegar al m\u00e1ximo\u00bb necesita un m\u00e1ximo de acumulaciones.');
   if (rule.perTargetCounter && !rule.everyN && !rule.maxStacks) out.push('\u00abCuenta por objetivo\u00bb necesita \u00abCada N veces\u00bb o un m\u00e1ximo de acumulaciones.');
+  if (rule.kind === 'ability-points' && rule.trigger !== 'always') out.push('\u00abPuntos de habilidad extra\u00bb solo vale con \u00abSiempre\u00bb (se suman en la ficha mientras lleve el \u00edtem).');
   if (rule.requiresMaxStacks && !config.rules.some(other => other !== rule && other.maxStacks)) out.push('\u00abRequiere el m\u00e1ximo de otra regla\u00bb necesita otra regla con m\u00e1ximo de acumulaciones.');
   if (rule.duration != null && (rule.duration === 0 || rule.duration < -1 || !Number.isInteger(rule.duration))) out.push('Duraci\u00f3n no v\u00e1lida: pon 1 o m\u00e1s turnos, o -1 (\u00abHasta el final del combate\u00bb). 0 no es infinito: se ignora y usa la del efecto.');
   if (rule.healOverTurns != null && (!Number.isInteger(rule.healOverTurns) || rule.healOverTurns < 2 || rule.healOverTurns > 20)) out.push('\u00abRepartir en N turnos\u00bb: pon de 2 a 20 turnos.');

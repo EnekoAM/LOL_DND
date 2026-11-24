@@ -8,7 +8,8 @@ import { baseNamedEffectId, namedEffectName } from './namedEffects';
  * Ej.: Rabadon +30 %: tirada de AP 10 -> +3.
  * Redondeo hacia arriba, como el resto de % de combate. Varios efectos se suman sobre la tirada original (no se encadenan).
  * Por ronda (perRoundAmp): +X % a TODAS las tiradas por carga; cargas = ronda - 1 hasta su maximo (ronda 1 = 0).
- *   Liandry (Sufrimiento) 2 % x3, Disfraz encantado (Locura) 2 % x3, Creagrietas (Corrupcion del Vacio) 2 % x4 + omnisuccion al maximo.
+ *   Sufrimiento (Liandry), Locura (Disfraz encantado) y Corrupcion del Vacio (Creagrietas) ya no van aqui: son reglas del efecto
+ *   (editor de reglas), para no contar su bonus dos veces. perRoundAmp queda para efectos sin reglas.
  *   Efectos distintos se suman entre si; el mismo efecto en dos items cuenta una vez.
  * Para otro item: una entrada mas en ROLL_AMP_EFFECTS con el id base de su efecto con nombre.
  */
@@ -54,7 +55,7 @@ const fullStackOmnivamp = (bonus: FullStackBonus, melee: boolean | undefined): s
   melee === undefined ? `${num(bonus.omnivampPct.melee)}% cuerpo a cuerpo / ${num(bonus.omnivampPct.ranged)}% a distancia` : `${num(melee ? bonus.omnivampPct.melee : bonus.omnivampPct.ranged)}%`;
 
 /** Efecto por rondas: +pctPerStack % a todas las tiradas por carga (hasta maxStacks). */
-function perRoundAmp(label: string, pctPerStack: number, maxStacks: number, fullStack?: FullStackBonus): RollAmpDef {
+export function perRoundAmp(label: string, pctPerStack: number, maxStacks: number, fullStack?: FullStackBonus): RollAmpDef {
   return {
     stat: 'all',
     label,
@@ -69,15 +70,8 @@ function perRoundAmp(label: string, pctPerStack: number, maxStacks: number, full
 }
 
 export const ROLL_AMP_EFFECTS: Record<string, RollAmpDef> = {
-  // Sombrero mortal de Rabadon: +30 % a la tirada de AP.
-  'magical-opus': { stat: 'ap', label: 'Opus m\u00e1gico', amount: () => ({ pct: 30 }) },
+  // Opus m\u00e1gico (Rabadon) ya no va aqu\u00ed: es una regla \u00abSiempre\u00bb (+30% del AP, en el AP total).
   // Retribuci\u00f3n (Sangr\u00eda del soberano) ya no va aqu\u00ed: es una regla \u00abSiempre\u00bb (AD seg\u00fan tu vida faltante, en el AD total).
-  // Tormento de Liandry: +2 % a todas las tiradas por carga; cargas = ronda - 1 (max. 3). Ronda 1: 0 %, 2: 2 %, 3: 4 %, 4+: 6 %.
-  suffering: perRoundAmp('Sufrimiento', 2, 3),
-  // Disfraz encantado: +2 % por ronda, max. 6 % (3 cargas).
-  madness: perRoundAmp('Locura', 2, 3),
-  // Creagrietas: +2 % por ronda, max. 8 % (4 cargas); al maximo, omnisuccion 10 % cuerpo a cuerpo / 6 % a distancia.
-  'void-corruption': perRoundAmp('Corrupci\u00f3n del Vac\u00edo', 2, 4, { omnivampPct: { melee: 10, ranged: 6 } }),
 };
 
 export type RollAmp = { stat: RollAmpTarget; pct: number; item: string; effect: string; reason?: string };

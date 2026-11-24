@@ -3,7 +3,7 @@ import type { CombatParticipant, CombatSheet } from './combat';
 import type { Npc } from './npcs';
 
 /** Lo que se copia de un NPC al combate (sin lore ni encuadres). */
-export type CombatNpcSheet = Pick<Npc, 'id' | 'name' | 'kind' | 'type' | 'level' | 'image' | 'stats' | 'abilities'>;
+export type CombatNpcSheet = Pick<Npc, 'id' | 'name' | 'kind' | 'type' | 'level' | 'image' | 'stats' | 'abilities' | 'largeMonster' | 'epicMonster'>;
 
 /** Copia profunda en JSON plano (sin undefined ni referencias compartidas). */
 const cloneJson = <T,>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
@@ -13,8 +13,8 @@ export function snapshotChampion(champion: Champion): CombatSheet {
 }
 
 export function snapshotNpc(npc: Npc): CombatSheet {
-  const { id, name, kind, type, level, image, stats, abilities } = npc;
-  const data: CombatNpcSheet = { id, name, kind, type, level, image, stats, abilities };
+  const { id, name, kind, type, level, image, stats, abilities, largeMonster, epicMonster } = npc;
+  const data: CombatNpcSheet = { id, name, kind, type, level, image, stats, abilities, ...(largeMonster || epicMonster ? { largeMonster: true } : {}), ...(epicMonster ? { epicMonster: true } : {}) };
   return { kind: 'npc', capturedAt: new Date().toISOString(), data: cloneJson(data) as unknown as Record<string, unknown> };
 }
 

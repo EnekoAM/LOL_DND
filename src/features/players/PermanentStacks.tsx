@@ -20,6 +20,11 @@ export default function PermanentStacks({ entries, disabled, onChange }: Props) 
               {entry.name}{entry.equipped ? '' : entry.item ? '' : ' (sin equipar: no suma)'}
             </span>
             <StackCounter value={entry.value} max={entry.max} disabled={disabled} label={`Cargas permanentes · ${entry.name}`} onChange={next => onChange(entry.key, next)} />
+            {entry.progress && (
+              <span className="permanent-stacks__hint" title={`Siguiente carga al llegar a ${entry.progress.every} (se guarda en la ficha; solo cuenta con el \u00edtem equipado)`}>
+                {entry.max && entry.value >= entry.max ? 'al m\u00e1ximo' : `${entry.progress.unit} ${entry.progress.value}/${entry.progress.every}`}
+              </span>
+            )}
             <span className="permanent-stacks__hint">{entry.perStack}</span>
           </li>
         ))}

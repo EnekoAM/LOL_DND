@@ -315,6 +315,8 @@ export type SourcedEffectInput = {
    * Con restore no se aplica nada nuevo.
    */
   restore?: Record<string, CombatEffect | null>;
+  /** \u00abReducci\u00f3n de escudos recibidos\u00bb: si el objetivo no ten\u00eda ya ese estado, tambi\u00e9n le quita value % de sus escudos activos. */
+  cutActiveShields?: boolean;
 };
 
 /** Aplica un efecto de ítem/habilidad al objetivo. Si ya está, refresca duración y suma 1 stack. */

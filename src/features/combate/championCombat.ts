@@ -40,11 +40,47 @@ export function championCombatPair(participants: CombatParticipant[], aId: strin
   return foes.length ? [a.id, ...foes] : [];
 }
 
-/** Al guardar los bonus de una acci\u00f3n (lista tomada antes): se queda la marca m\u00e1s reciente (la de ahora si la acci\u00f3n no la tra\u00eda). */
+/**
+ * \u00abSin recibir da\u00f1o en N turnos (M de no campeones)\u00bb (Coraz\u00f3n de Warmog): marcas ocultas como la de combate con campeones.
+ * Se renuevan a CHAMP_COMBAT_TURNS al recibir da\u00f1o (de un campe\u00f3n / player o sin atacante conocido; o de NPC / monstruos)
+ * y bajan 1 al empezar cada turno del portador: turnos sin da\u00f1o = CHAMP_COMBAT_TURNS - turns. Sin marca = ninguno.
+ */
+export const DAMAGE_TAKEN_SOURCE = { champion: 'dmgtaken:champ', other: 'dmgtaken:other' } as const;
+const HIDDEN_MARKERS: readonly string[] = [CHAMP_COMBAT_SOURCE, DAMAGE_TAKEN_SOURCE.champion, DAMAGE_TAKEN_SOURCE.other];
+/** Marcas ocultas del combate (no se ense\u00f1an como bonus). */
+export const isHiddenCombatMarker = (bonus: CombatBonus): boolean => HIDDEN_MARKERS.includes(bonus.source ?? '');
+
+/** Turnos propios desde el \u00faltimo da\u00f1o recibido de campeones (o sin atacante) / de no campeones (Infinity = ninguno). */
+export function turnsSinceDamageTaken(participant: Pick<CombatParticipant, 'bonuses'>): { champion: number; other: number } {
+  const since = (source: string) => {
+    const marker = (participant.bonuses ?? []).find(bonus => bonus.source === source);
+    return !marker || typeof marker.turns !== 'number' ? Infinity : Math.max(0, CHAMP_COMBAT_TURNS - marker.turns);
+  };
+  return { champion: since(DAMAGE_TAKEN_SOURCE.champion), other: since(DAMAGE_TAKEN_SOURCE.other) };
+}
+
+/** \u00bfSe cumple \u00abSin recibir da\u00f1o en N turnos (M de no campeones)\u00bb? Sin M vale N para todo; sin dato = s\u00ed. */
+export const noDamageOk = (rule: { noDamageTurns?: number; noDamageTurnsNonChampion?: number }, since: { champion: number; other: number } | undefined): boolean =>
+  !rule.noDamageTurns || !since || (since.champion >= rule.noDamageTurns && since.other >= (rule.noDamageTurnsNonChampion ?? rule.noDamageTurns));
+
+/** Bonus con la marca de da\u00f1o recibido renovada; null si ya estaba reci\u00e9n puesta. */
+export function withDamageTakenMarker(bonuses: CombatBonus[] | undefined, fromChampion: boolean): CombatBonus[] | null {
+  const list = bonuses ?? [];
+  const source = fromChampion ? DAMAGE_TAKEN_SOURCE.champion : DAMAGE_TAKEN_SOURCE.other;
+  const had = list.find(bonus => bonus.source === source);
+  if (had && had.turns === CHAMP_COMBAT_TURNS) return null;
+  return [...list.filter(bonus => bonus.source !== source), { id: had?.id ?? newId(), stat: 'buff', amount: 0, turns: CHAMP_COMBAT_TURNS, source, label: fromChampion ? 'Da\u00f1o recibido de campeones' : 'Da\u00f1o recibido de no campeones' }];
+}
+
+/** Al guardar los bonus de una acci\u00f3n (lista tomada antes): se quedan las marcas ocultas m\u00e1s recientes (las de ahora si la acci\u00f3n no las tra\u00eda). */
 export function keepChampionCombatMarker(next: CombatBonus[], fresh: CombatBonus[]): CombatBonus[] {
-  const now = fresh.find(isChampionCombatMarker);
-  if (!now) return next;
-  const had = next.find(isChampionCombatMarker);
-  if (had && (had.turns ?? 0) >= (now.turns ?? 0)) return next;
-  return [...next.filter(bonus => !isChampionCombatMarker(bonus)), now];
+  let out = next;
+  for (const source of HIDDEN_MARKERS) {
+    const now = fresh.find(bonus => bonus.source === source);
+    if (!now) continue;
+    const had = out.find(bonus => bonus.source === source);
+    if (had && (had.turns ?? 0) >= (now.turns ?? 0)) continue;
+    out = [...out.filter(bonus => bonus.source !== source), now];
+  }
+  return out;
 }

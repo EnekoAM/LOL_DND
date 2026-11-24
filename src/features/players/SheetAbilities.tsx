@@ -28,6 +28,7 @@ import {
   type PlayerAbilitySlot,
 } from '../../data/players';
 import { cx } from '../../lib/cx';
+import { bonusAbilityPoints } from '../../data/permanentStacks';
 import AbilityAssignModal from '../habilidades/AbilityAssignModal';
 import { playerTotalLine, playerBonusLine, playerPersistentBonusLines } from '../calculos/playerTotals';
 import { passiveBonusBadge, playerAbilityPassives } from './abilityPassiveStats';
@@ -102,8 +103,10 @@ const SheetAbilities = ({ player, level, saving, error, onSelectAbility, onAbili
   const basicAttack = basicAttackEntries(player.basicAttack);
   const pickingEntry = PLAYER_ABILITY_SLOTS.find(entry => entry.slot === picking) ?? null;
   // Se recalcula en el cliente por si el nivel del grupo cambió tras cargar los players.
-  const ranks = normalizeRanks(player.abilityRanks, level);
-  const free = unassignedPoints(ranks, level);
+  // Puntos extra de su equipo (Eternidad al m\u00e1ximo de cargas): mismos que calcula el servidor.
+  const extraPoints = bonusAbilityPoints(player.equipamiento, player.stacks);
+  const ranks = normalizeRanks(player.abilityRanks, level, extraPoints);
+  const free = unassignedPoints(ranks, level, extraPoints);
   const autoRank = milestoneRank(level);
   const upcoming = nextMilestone(level);
   const autoTitle = upcoming
@@ -159,8 +162,8 @@ const SheetAbilities = ({ player, level, saving, error, onSelectAbility, onAbili
       <section className="sheet-panel">
         <div className="sheet-panel__title sheet-abilities__title">
           <span>Habilidades</span>
-          <span className={cx('sheet-points', free > 0 && 'sheet-points--free')}>
-            Puntos sin asignar: {free}
+          <span className={cx('sheet-points', free > 0 && 'sheet-points--free')} title={extraPoints ? `Incluye ${extraPoints} punto${extraPoints === 1 ? '' : 's'} extra de su equipo (cargas permanentes al m\u00e1ximo)` : undefined}>
+            Puntos sin asignar: {free}{extraPoints ? ` (+${extraPoints} de \u00edtems)` : ''}
           </span>
         </div>
         {error && !pickingEntry && <div className="sheet-abilities__error">{error}</div>}
@@ -194,7 +197,7 @@ const SheetAbilities = ({ player, level, saving, error, onSelectAbility, onAbili
                 <button
                   type="button"
                   className="sheet-rank__btn"
-                  disabled={saving || !canRaise(ranks, ranked, level)}
+                  disabled={saving || !canRaise(ranks, ranked, level, extraPoints)}
                   onClick={() => { void onRankChange(ranked, ranks[ranked] + 1); }}
                   aria-label={`Subir ${label}`}
                   title={ranked === 'R' && ranks.R >= ultRankCap(level) && ranks.R < maxRank('R')

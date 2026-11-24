@@ -1,7 +1,7 @@
 import type { CombatBonus, CombatParticipant } from '../../data/combat';
 import { findItem, type Item, type PassiveTrigger } from '../../data/items';
 import { damageTargets, type TargetDamageFn } from './combatHp';
-import { burnText, isBurn } from './burns';
+import { burnText, isBurn, isDeferred } from './burns';
 import type { ResultChip } from './combatResult';
 import { emptyStatLine, STAT_COLUMNS, formatStat, type StatKey, type StatLine } from '../calculos/statLine';
 import { withLolStatBonus } from '../../data/lolStatBonus';
@@ -38,11 +38,14 @@ export const chargesText = (name: string, left: number, max: number, recharge?: 
 /** "+0,3 Letalidad ×2 · 2 t." */
 export function formatBonus(bonus: CombatBonus): string {
   if (isBurn(bonus)) return `\u{1F525} ${burnText(bonus)}`;
+  if (isDeferred(bonus)) return `\u23F3 ${bonus.label ?? 'Da\u00f1o diferido'}: ${bonus.amount} verdadero por recibir${typeof bonus.turns === 'number' ? ` \u00b7 ${bonus.turns} t.` : ''}`;
   // Marcadores de efectos con nombre: «Hoja encantada armada · 5 t.», «CD Hoja encantada · 1 t.».
   if (bonus.stat === 'armed') return `${bonus.label ?? 'Efecto'} armada (siguiente AA)${typeof bonus.turns === 'number' ? ` · ${bonus.turns} t.` : ''}`;
   if (bonus.stat === 'charges') return chargesText(bonus.label ?? 'Cargas', bonus.amount, bonus.maxStacks ?? bonus.amount, bonus.recharge);
   // Habilidades: cargas por impacto «Concentración 3/4 · 2 t.» y buff activo «Concentración activa · 3 t.».
-  if (bonus.stat === 'stacks') return `${bonus.label ?? 'Cargas'} ${bonus.amount}${bonus.maxStacks ? `/${bonus.maxStacks}` : ''}${typeof bonus.turns === 'number' ? ` · ${bonus.turns} t.` : ''}`;
+  if (bonus.stat === 'stacks') return `${bonus.label ?? 'Cargas'} ${Math.round(bonus.amount * 100) / 100}${bonus.maxStacks ? `/${bonus.maxStacks}` : ''}${typeof bonus.turns === 'number' ? ` · ${bonus.turns} t.` : ''}`;
+  if (bonus.stat === 'buff' && bonus.source?.startsWith('cnt:') && bonus.maxStacks) return `${(bonus.label ?? 'Contador').replace(/ \(\d+\/\d+\)$/, '')}: contador ${bonus.amount}/${bonus.maxStacks}${typeof bonus.turns === 'number' ? ` \u00b7 ${bonus.turns} t.` : ''}`;
+  if (bonus.stat === 'buff' && bonus.source?.startsWith('onhitbuff:')) return `${bonus.label ?? 'Da\u00f1o extra'}: +${bonus.amount} en los AA${typeof bonus.turns === 'number' ? ` \u00b7 ${bonus.turns} t.` : ''}`;
   if (bonus.stat === 'buff' && bonus.source?.startsWith('shield:')) return `Escudo ${bonus.label ?? ''} ${bonus.amount}${typeof bonus.turns === 'number' ? ` · ${bonus.turns} t.` : ''}`;
   if (bonus.stat === 'buff' && bonus.source?.startsWith('recast:')) return `Recast ${bonus.label ?? ''} ×${bonus.amount}${typeof bonus.turns === 'number' ? ` · ${bonus.turns} t.` : ' · hasta usarlo'}`;
   if (bonus.source?.startsWith('evolve:')) return `Evolución «${bonus.label ?? ''}» (permanente)`;

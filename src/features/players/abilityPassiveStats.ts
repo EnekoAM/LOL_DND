@@ -1,4 +1,5 @@
 import { milestoneRank, normalizeRanks, type RankedSlot } from '../../data/abilityRanks';
+import { bonusAbilityPoints } from '../../data/permanentStacks';
 import { rankValue, readPermanentAbilityStacks, totalRangeBonus } from '../../data/abilityMechanics';
 import { findAbilityRef, type Ability } from '../../data/champions';
 import type { CombatBonus } from '../../data/combat';
@@ -61,7 +62,7 @@ export function passiveBonusBadge(ability: Ability | null | undefined, name: str
 
 /** Pasivas con stats del player: rango de cada hueco (P por nivel; Q/W/E/R por puntos), igual que en el combate. */
 export function playerAbilityPassives(player: Player, level: number = partyLevel()): AbilityPassiveSource[] {
-  const ranks = normalizeRanks(player.abilityRanks, level);
+  const ranks = normalizeRanks(player.abilityRanks, level, bonusAbilityPoints(player.equipamiento, player.stacks));
   const out: AbilityPassiveSource[] = [];
   for (const { slot, key } of PLAYER_ABILITY_SLOTS) {
     const ref = findAbilityRef(player.abilities?.[slot] ?? null);

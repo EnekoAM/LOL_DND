@@ -16,6 +16,7 @@ import {
   readCooldown,
   readStack,
 } from '../../data/stacks';
+import { combatEffectInfo } from '../../data/combatTraits';
 import { cx } from '../../lib/cx';
 import StackCounter from '../players/StackCounter';
 import { effectIcon, effectNeedsValue, effectToneClass, formatEffectLabel, kindTag } from './combatHelpers';
@@ -28,6 +29,8 @@ import type { PlayerListPatch } from '../../data/players';
 
 type Props = {
   participant: CombatParticipant;
+  /** Estados permanentes de sus ítems (reglas «Siempre»: Fantasmal de Vals espectral); fijos, no se quitan a mano. */
+  innateEffects?: CombatEffect[];
   isAdmin: boolean;
   /** Player con el que entró este User (null = admin o invitado). */
   myPlayer: string | null;
@@ -156,6 +159,7 @@ function InitiativeInput({ value, disabled, onCommit }: { value: number; disable
 /** Panel lateral con controles (GM edita; players solo ven). Sin PG. */
 export default function CombatParticipantPanel({
   participant,
+  innateEffects = [],
   isAdmin,
   myPlayer,
   canEditInitiative = false,
@@ -225,7 +229,7 @@ export default function CombatParticipantPanel({
         <div className="combat-panel__section">
           <h3 className="combat-panel__label">Estados</h3>
           <div className="combat-panel__effects">
-            {participant.effects.length === 0 && <p className="combat-page__hint">Sin estados.</p>}
+            {participant.effects.length === 0 && innateEffects.length === 0 && <p className="combat-page__hint">Sin estados.</p>}
             {participant.effects.map((effect: CombatEffect) => (
               <span
                 key={effect.id}
@@ -235,7 +239,7 @@ export default function CombatParticipantPanel({
                   type="button"
                   className="combat-effect__main"
                   disabled={!isAdmin || saving}
-                  title={isAdmin ? 'Quitar' : formatEffectLabel(effect)}
+                  title={`${isAdmin ? 'Quitar' : formatEffectLabel(effect)}${combatEffectInfo(effect.name) ? `\n${combatEffectInfo(effect.name)}` : ''}`}
                   onClick={() => isAdmin && onRemoveEffect(effect.id)}
                 >
                   <span aria-hidden>{effectIcon(effect.name)}</span> {formatEffectLabel(effect)} · {effect.duration >= 999 ? '\u221e' : effect.duration}
@@ -266,6 +270,18 @@ export default function CombatParticipantPanel({
                     </button>
                   </span>
                 )}
+              </span>
+            ))}
+            {innateEffects.map(effect => (
+              <span key={effect.id} className={`combat-effect ${effectToneClass(effect.name)}`.trim()}>
+                <button
+                  type="button"
+                  className="combat-effect__main"
+                  disabled
+                  title={`Permanente por ${(effect.source ?? '').replace(/^item:/, '') || 'su ítem'} (regla «Siempre»)${combatEffectInfo(effect.name) ? `\n${combatEffectInfo(effect.name)}` : ''}`}
+                >
+                  <span aria-hidden>{effectIcon(effect.name)}</span> {formatEffectLabel(effect)} · {'\u221e'}
+                </button>
               </span>
             ))}
           </div>

@@ -35,6 +35,34 @@ export function burnTicks(before: CombatParticipant | undefined): BurnTick[] {
     .map(bonus => ({ label: bonus.label ?? 'Quemadura', amount: bonus.amount, ...parseBurn(bonus), left: (bonus.turns as number) - 1 }));
 }
 
+/**
+ * Da\u00f1o diferido (reglas \u00abDiferir da\u00f1o recibido\u00bb, Ignorar el dolor): bonus buff en el portador, source defer:<efecto>:<portador>,
+ * amount = da\u00f1o guardado que queda, turns = tramos que quedan. Al empezar su turno recibe ceil(guardado / tramos) como
+ * da\u00f1o verdadero (sin atacante) y se guarda el resto; cada golpe nuevo suma al guardado y vuelve a repartir.
+ */
+export const DEFER_PREFIX = 'defer:';
+export const deferSource = (base: string, ownerId: string): string => `${DEFER_PREFIX}${base}:${ownerId}`.slice(0, 80);
+export const isDeferred = (bonus: CombatBonus): boolean => bonus.stat === 'buff' && (bonus.source ?? '').startsWith(DEFER_PREFIX);
+export type DeferTick = { label: string; amount: number; left: number };
+
+/** Tramos del da\u00f1o diferido al empezar el turno (before: antes de bajar turnos; after: ya bajados). Devuelve los bonus con lo que queda. */
+export function deferTicks(before: CombatParticipant | undefined, after: CombatParticipant | undefined): { ticks: DeferTick[]; bonuses?: CombatBonus[] } {
+  const olds = (before?.bonuses ?? []).filter(bonus => isDeferred(bonus) && typeof bonus.turns === 'number' && bonus.turns > 0 && bonus.amount > 0);
+  if (olds.length === 0 || !after) return { ticks: [] };
+  const ticks: DeferTick[] = [];
+  const left = new Map<string, number>();
+  for (const old of olds) {
+    const amount = Math.ceil(old.amount / (old.turns as number));
+    const rest = Math.max(0, old.amount - amount);
+    ticks.push({ label: old.label ?? 'Da\u00f1o diferido', amount, left: rest });
+    left.set(old.id, rest);
+  }
+  const bonuses = (after.bonuses ?? [])
+    .map(bonus => (left.has(bonus.id) ? { ...bonus, amount: left.get(bonus.id) as number } : bonus))
+    .filter(bonus => !(left.has(bonus.id) && bonus.amount <= 0));
+  return { ticks, bonuses };
+}
+
 /** Texto del chip: \u00abQuemadura Inflamar (de Ahri): 1 m\u00e1gico al empezar su turno \u00b7 1 t.\u00bb. */
 export function burnText(bonus: CombatBonus): string {
   const { type } = parseBurn(bonus);
