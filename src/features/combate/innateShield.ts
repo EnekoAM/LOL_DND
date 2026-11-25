@@ -6,6 +6,7 @@ import { participantContext, poolAmount } from './effectRules';
 import { participantHpPools } from './combatHp';
 import { newBonusId } from './combatBonuses';
 import { fmt } from './combatResult';
+import { rollScalingStat } from './abilityStatRoll';
 
 /**
  * Escudo innato automático (Plumas feéricas de Rakan): empieza el combate con el escudo; cuando se rompe
@@ -41,9 +42,11 @@ export function innateShieldAmount(participant: CombatParticipant, level: number
   const parts: string[] = flat ? [`${fmt(flat)} base`] : [];
   for (const ratio of owner.config.ratios) {
     const pct = rankValue(ratio.values, rank) ?? 0;
-    const base = ratio.stat.startsWith('bonus') ? num(stats.bonus?.[key[ratio.stat.slice(5).toLowerCase()] ?? ratio.stat]) : num(stats[key[ratio.stat] ?? ratio.stat]);
+    // AD / AP: % de la tirada de sus dados.
+    const rolled = pct ? rollScalingStat(ratio.stat, stats) : null;
+    const base = rolled ? rolled.value : ratio.stat.startsWith('bonus') ? num(stats.bonus?.[key[ratio.stat.slice(5).toLowerCase()] ?? ratio.stat]) : num(stats[key[ratio.stat] ?? ratio.stat]);
     raw += (pct / 100) * base;
-    parts.push(`${fmt(pct)}% ${STAT_NAME[ratio.stat] ?? ratio.stat} (${fmt(base)}) = ${fmt((pct / 100) * base)}`);
+    parts.push(`${fmt(pct)}% ${rolled ? `${rolled.label} (${rolled.text})` : `${STAT_NAME[ratio.stat] ?? ratio.stat} (${fmt(base)})`} = ${fmt((pct / 100) * base)}`);
   }
   const final = poolAmount(raw, context.ctx);
   return { amount: final.amount, text: `tramo ${rank}: ${parts.join(' + ') || '0'} → ${final.text}` };

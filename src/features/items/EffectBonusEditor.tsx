@@ -371,8 +371,8 @@ const RuleCard = ({ rule, index, config, onChange, onRemove, onMoveUp, onMoveDow
             )}
             {show('damageType') && (
               <Field label={'Tipo de da\u00f1o'}>
-                <select value={rule.damageType ?? (rule.kind === 'burn' || rule.kind === 'on-hit-buff' ? 'magic' : 'physical')} onChange={e => set({ damageType: (e.target.value || undefined) as EffectRule['damageType'] })}>
-                  {rule.kind !== 'damage' && rule.kind !== 'burn' && rule.kind !== 'on-hit-buff' && <option value="">{'(quitar: no se usa con este tipo)'}</option>}
+                <select value={rule.damageType ?? (rule.kind === 'burn' || rule.kind === 'poison' || rule.kind === 'on-hit-buff' ? 'magic' : 'physical')} onChange={e => set({ damageType: (e.target.value || undefined) as EffectRule['damageType'] })}>
+                  {rule.kind !== 'damage' && rule.kind !== 'burn' && rule.kind !== 'poison' && rule.kind !== 'on-hit-buff' && <option value="">{'(quitar: no se usa con este tipo)'}</option>}
                   {DAMAGE_TYPES.map(type => <option key={type.id} value={type.id}>{type.label}</option>)}
                 </select>
               </Field>
@@ -465,6 +465,8 @@ const RuleCard = ({ rule, index, config, onChange, onRemove, onMoveUp, onMoveDow
             {show('healFromDealtPct') && <NumberField label={'Cura al portador el % del da\u00f1o hecho'} value={rule.healFromDealtPct} onChange={healFromDealtPct => set({ healFromDealtPct })} />}
             {show('nonChampionFlat') && <NumberField label={'Fijo contra no campeones'} help={H.nonChampionFlat} placeholder="90" value={rule.nonChampionFlat} onChange={nonChampionFlat => set({ nonChampionFlat })} />}
             {show('nonChampionFlat') && rule.nonChampionFlat != null && lolScaled(rule) && <span className="bx-lol">{`= ${rule.nonChampionFlat / 10}`}</span>}
+            {show('minValue') && <NumberField label={'Da\u00f1o m\u00ednimo por golpe'} help={'Si la f\u00f3rmula da menos, hace esto (Cadencia marcial: 2). Mismo escalado: con \u00abEscala LoL\u00bb, 20 = 2.'} placeholder="2" value={rule.minValue} onChange={minValue => set({ minValue })} />}
+            {show('nonChampionMax') && <NumberField label={'Tope contra no campeones'} help={'Como mucho este da\u00f1o por golpe a NPC, monstruos o personalizados (Cadencia marcial: 40). Mismo escalado: con \u00abEscala LoL\u00bb, 400 = 40.'} placeholder="40" value={rule.nonChampionMax} onChange={nonChampionMax => set({ nonChampionMax })} />}
             {show('multiEnemyChampionPct') && <NumberField label={'+% si hay m\u00e1s de un campe\u00f3n enemigo cerca (pregunta al aplicar)'} help={H.multiEnemyChampionPct} placeholder="80" value={rule.multiEnemyChampionPct} onChange={multiEnemyChampionPct => set({ multiEnemyChampionPct: multiEnemyChampionPct && multiEnemyChampionPct > 0 ? multiEnemyChampionPct : undefined })} />}
             {show('bounceStacks') && <NumberField label={'Rebota a enemigos adicionales (cargas)'} help={H.bounceStacks} step="1" placeholder="6" value={rule.bounceStacks} onChange={value => set(value && value >= 2 ? { bounceStacks: Math.min(20, Math.floor(value)) } : { bounceStacks: undefined, bounceLeftoverPct: undefined })} />}
             {(rule.bounceStacks || rule.bounceLeftoverPct != null) && <NumberField label={'+% al principal por carga sobrante'} help={H.bounceLeftover} value={rule.bounceLeftoverPct ?? 20} onChange={value => set({ bounceLeftoverPct: value == null ? undefined : Math.max(0, Math.min(500, value)) })} />}

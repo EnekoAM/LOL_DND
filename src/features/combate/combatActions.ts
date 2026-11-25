@@ -1,7 +1,6 @@
 import type { Champion } from '../../data/champions';
 import type { CombatBonus, CombatParticipant } from '../../data/combat';
 import type { Player } from '../../data/players';
-import { milestoneRank } from '../../data/abilityRanks';
 import { championDamageContext } from '../calculos/championDamage';
 import { playerTotalLine } from '../calculos/playerTotals';
 import { numericStat } from './combatAbilityUse';
@@ -48,22 +47,6 @@ export function actionsLeft(participant: CombatParticipant, limits: ActionLimits
     attacks: participant.actionsLeft?.attacks ?? limits.attacks,
     abilities: participant.actionsLeft?.abilities ?? limits.abilities,
   };
-}
-
-/** Ataque básico AP: % del AP total por tramo de nivel (1-5 / 6-10 / 11-15 / 16+). */
-export const AP_BASIC_ATTACK_SCALING = [0.05, 0.1, 0.15, 0.2] as const;
-
-/**
- * Multiplicador del ataque básico. AD: el AD total (×1). AP: el escalado guardado en el ataque básico del player
- * (basicAttack.scaling, por tramo de milestoneRank) y, si no llega a ese tramo, AP_BASIC_ATTACK_SCALING.
- */
-export function basicAttackPct(type: 'AD' | 'AP', level: number, stored?: readonly number[]): number {
-  if (type === 'AD') return 1;
-  const tier = milestoneRank(level) - 1;
-  const value = stored?.[tier];
-  return typeof value === 'number' && Number.isFinite(value) && value > 0
-    ? value
-    : AP_BASIC_ATTACK_SCALING[Math.min(tier, AP_BASIC_ATTACK_SCALING.length - 1)];
 }
 
 /** Stat marcador: no es una columna de la ficha; sustituye el máximo de ataques del turno. */

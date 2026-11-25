@@ -1,10 +1,8 @@
 import type { Ability } from './champions';
 import type { CombatBonus } from './combat';
 import type { CombatTraits } from './combatTraits';
-import { describeCombatTraits } from './combatTraits';
 import type { EffectBonusConfig } from './effectBonus';
 import { abilityStackKey } from './stacks';
-import { STAT_BONUS_LABEL } from '../features/calculos/statLine';
 
 /**
  * Mecánicas de combate de una habilidad (genéricas, para ir configurando campeones):
@@ -87,6 +85,7 @@ import { STAT_BONUS_LABEL } from '../features/calculos/statLine';
  * - takedownHeal: al derribar, cura al portador (plana por tramo y/o ratios); champion = solo campeones/jugadores.
  * - returnStrike: tras el daño de ida, aplica el mismo monto con otro tipo (p. ej. verdadero a la vuelta).
  * - recastOnTakedown.max / champion: tope de recasts almacenados; solo derribos de campeón/jugador.
+ * - recastOnTakedown.manaOnly: en vez de recast gratis, «reuso» (marcador reuse:): paga maná, no gasta habilidad del turno.
  * - levelThresholds: al alcanzar un nivel de campeón, bonus de alcance, oleada al AA (tipo/ratios, opcional solo al máximo de cargas) y/o cargas al máximo permanentes.
  * - stacks.onMaxStatus: al estar al máximo de cargas, bonus de stat (plana o %) mientras se mantiene el máximo (p. ej. Exaltada).
  * - aaOnHit.ap / apSource: ratio de AP del daño extra de los AA (además de AD y % de vida).
@@ -121,13 +120,21 @@ export type AbilityMechanics = {
   critDoublesPassive?: boolean;
   effectRules?: EffectBonusConfig;
   learnedStats?: { stat: string; values: number[] }[];
+  /** Aura al usarla (Estandarte demaciano): bonus de stat por rango durante N turnos al portador y a los campeones aliados que se elijan (a \u2264 range casillas). No se acumula: otra igual la renueva. */
+  allyAura?: AbilityAllyAura;
+  /** Se puede volver a usar aunque su efecto siga activo (sin el bloqueo \u00abEfecto activo\u00bb). */
+  noEffectLock?: boolean;
+  /** Pasiva condicional: botón activar / quitar mientras se cumpla una condición que marca el GM (Horror inenarrable: enemigo con miedo cerca). */
+  conditionalStats?: AbilityConditionalStats;
   castPool?: AbilityCastPool;
   /** Su efecto enemigo va a TODOS los enemigos del combate (no solo a los objetivos elegidos). Paranoia de Nocturne. */
   allEnemies?: boolean;
+  /** Con allEnemies: solo campeones y jugadores enemigos (no NPCs ni monstruos). Paranoia. */
+  allEnemiesChampions?: boolean;
   /** Al usarla, estado propio (escudo de hechizos) que se puede romper: al romperse, los bonus «por tenerla aprendida» × learnedMultiplier durante breakTurns. */
   spellShield?: AbilitySpellShield;
   /** Se puede volver a lanzar times veces gratis (sin coste ni bloqueo) durante turns turnos tras usarla. Danza de guerra. */
-  recast?: { times: number; turns: number };
+  recast?: { times: number; turns: number; whileEffect?: boolean };
   /** Al usarla, estado en sí mismo (bloquea la habilidad mientras dura). Puede modificar una stat mientras dura. */
   selfStatus?: AbilitySelfStatus;
   /** Varios estados propios (p. ej. invisibilidad 1 t. y velocidad 2 t.). */
@@ -140,6 +147,10 @@ export type AbilityMechanics = {
   trailTurns?: number;
   /** Segundo efecto aplicado solo a un subconjunto (p. ej. silencio en el centro; se elige a mano). */
   centerEffect?: { name: string; duration: number; values?: number[] };
+  /** Estado en los objetivos alcanzados al usarla (no bloquea la habilidad). championsLargeMonstersOnly: solo campeones / players y monstruos grandes o épicos (Estela del ocaso). */
+  hitStatus?: { name: string; turns: number; championsLargeMonstersOnly?: boolean };
+  /** Marca con nombre (p. ej. «Desafiado») que ponen tus AA y/o ciertas habilidades al golpear. */
+  markOnHit?: AbilityMarkOnHit;
   /** No gasta la acción de habilidad del turno (escudo de la pasiva). */
   noAction?: boolean;
   /** Escudo automático: al empezar el combate; al romperse, CD (turnos por rango/tramo, decimales) y vuelve solo. Plumas feéricas. */
@@ -161,7 +172,7 @@ export type AbilityMechanics = {
   /** Forma evolucionada permanente de esta habilidad (no es una fase por uso). */
   evolve?: AbilityEvolve;
   /** Al matar o asistir, concede recasts de esta habilidad. turns 0 = hasta usarlo. */
-  recastOnTakedown?: { times: number; turns: number; max?: number; champion?: boolean };
+  recastOnTakedown?: { times: number; turns: number; max?: number; champion?: boolean; /** Reuso: se vuelve a usar pagando el coste (maná), sin gastar habilidad del turno y saltando el bloqueo por su efecto. */ manaOnly?: boolean };
   /** Siguiente AA a un campeón: daño extra y/o estado, si está armado. */
   armedAa?: AbilityArmedAa;
   /** Al usarla, arma todos los AA armados del portador. */
@@ -208,6 +219,12 @@ export type AbilityStacks = {
   onAa?: boolean;
   /** Gana 1 carga al acertar una habilidad que dañe (aunque no aplique efectos de impacto). Por defecto false. */
   onAbilityHit?: boolean;
+  /** Solo estas habilidades (por nombre) dan 1 carga al acertar (p. ej. «Vault Breaker» para Abolladuras). */
+  fromAbilities?: string[];
+  /** Cargas que da cada uso de esas habilidades (p. ej. 2: tajo + estocada). Ausente = 1. */
+  fromAbilitiesStacks?: number;
+  /** Al completar las cargas, el % de AD del daño sale de la tirada de AD del golpe que las completa (no de una tirada nueva). */
+  onMaxAdFromHit?: boolean;
   /** Gana 1 carga al derribar a un campeón o jugador. Por defecto false. */
   onChampionTakedown?: boolean;
   /** Gana 1 carga al derribar un súbdito, monstruo u otro no campeón. Por defecto false. */
@@ -274,6 +291,16 @@ export type AbilityLevelThreshold = {
   permanentMaxStacks?: boolean;
 };
 
+export type AbilityAllyAura = {
+  name: string;
+  turns: number;
+  /** Casillas de alcance del aura (solo gu\u00eda para elegir aliados). */
+  range?: number;
+  stats: { stat: string; values: number[] }[];
+  /** false = el portador no la recibe. Por defecto s\u00ed. */
+  selfToo?: boolean;
+};
+
 /** Al usarla, reduce el daño que recibe el portador y/o un aliado. */
 export type AbilityProtect = {
   name?: string;
@@ -286,11 +313,14 @@ export type AbilityProtect = {
 
 /** Cura al alcanzar el máximo de cargas temporales (% de una stat, p. ej. vida máx., y/o base plana). */
 export type AbilityStackHeal = {
+  /** Ratios del portador. AD / AP: % de la tirada de sus dados (apLol / adLol antiguos = lo mismo que AP / AD). */
   selfRatios?: { stat: string; values: number[] }[];
   allyRatios?: { stat: string; values: number[] }[];
   alliesToo?: boolean;
   flat?: number[];
   flatByLevel?: boolean;
+  /** Valores en unidades del LoL: (plana + ratios) ÷ 10 antes del poder de curación (Espadas oscuras). */
+  lolScale?: boolean;
 };
 
 /** Cura al portador al derribar (plana por tramo y/o ratios). */
@@ -386,6 +416,24 @@ export type AbilityMark = {
   applyOnAbilityHit?: boolean;
   /** Nombre del estado de la marca. Ausente = el de la habilidad. */
   name?: string;
+  /** Solo la detona una habilidad que haga daño (Firma del visionario). */
+  detonateNeedsDamage?: boolean;
+  /** La explosión cubre el área de esta habilidad: al detonar eliges a qué otros enemigos alcanza (mismo daño). */
+  areaPick?: boolean;
+};
+
+/** Marca con nombre al golpear (Desafío de Xin Zhao). No es un control: la tenacidad no la reduce. */
+export type AbilityMarkOnHit = {
+  name: string;
+  turns: number;
+  /** Solo un objetivo marcado a la vez: al marcar a otro se le quita al anterior. */
+  exclusive?: boolean;
+  /** La ponen tus AA. */
+  onAa?: boolean;
+  /** La ponen estas habilidades (por nombre) al alcanzar. */
+  fromAbilities?: string[];
+  /** Además, si tienes aprendida esta habilidad: AA y/o otras habilidades. */
+  whenLearned?: { ability: string; onAa?: boolean; fromAbilities?: string[] };
 };
 
 /** Buff temporal al usar cualquier habilidad (p. ej. +vel. ataque). */
@@ -423,6 +471,16 @@ export type AbilityEmpoweredAa = {
   reduceOnAuto?: number;
   /** No se dispara si la vida actual supera este % de la máxima. */
   skipAboveHpPct?: number;
+  /** El AA potenciado hace este % de su daño normal (en vez del 100 %), por tramo o rango (Espadas oscuras: 120). */
+  aaDamagePct?: number[];
+  /** Si el AA potenciado es crítico: contra el objetivo principal hace este % del daño × DAÑO CRÍT (en vez de aaDamagePct × DAÑO CRÍT). */
+  critPct?: number;
+  /** También alcanza a enemigos cercanos (se eligen al dispararse): mismo % del daño del AA, sin crítico; con healPerTarget cura por cada uno. */
+  nearbyTargets?: boolean;
+  /** Radio del área de nearbyTargets en casillas (informativo para el selector). */
+  nearbyRadius?: number;
+  /** reduceOnAuto solo cuando el AA acierta a un campeón / player o a un monstruo (no súbditos ni NPC normales). */
+  reduceOnAutoChampionsMonsters?: boolean;
 };
 
 /** Se coloca al usarla y se detona después (daño y efectos de la habilidad). */
@@ -437,6 +495,16 @@ export type AbilityTrap = {
   eruptEffectDuration?: number;
   /** Si es false, «Detonar» no vuelve a tirar el daño de la habilidad (solo efectos). Por defecto true. */
   damageOnDetonate?: boolean;
+};
+
+/** Pasiva condicional (botón activar / quitar, rango ≥ 1): bonus de stat por rango mientras se cumple la condición. */
+export type AbilityConditionalStats = {
+  /** Condición / texto del botón, p. ej. «Enemigo con miedo cerca (5 casillas)». */
+  label: string;
+  /** pct: el valor es % de la stat actual del portador al activarla (si no, plano). */
+  stats: { stat: string; values: number[]; pct?: boolean }[];
+  /** Estado que se busca en los enemigos para avisar (p. ej. «Miedo»); solo aviso, no activa nada. */
+  hintStatus?: string;
 };
 
 /** Si la vida actual del objetivo es ≤ hpPct % de su máxima, este uso lo ejecuta (daño = lo que le queda). */
@@ -492,6 +560,8 @@ export type AbilitySelfStatus = {
   requiresSelfInArea?: boolean;
   /** Sustituye turns según las acumulaciones permanentes de `from` (0 = hasta que acabe / muerte). */
   durationByStacks?: { from: string; thresholds: { stacks: number; turns: number }[] };
+  /** stat/amount es AD/AP del LoL: se suma al AD/AP del LoL del portador antes de pasar a dados. */
+  lol?: boolean;
 };
 
 /** Un bonus de stat del estado propio. */
@@ -502,6 +572,8 @@ export type AbilitySelfStatusStat = {
   amountValues?: number[];
   pctValues?: number[];
   ratios?: { stat: CastPoolStat; values: number[] }[];
+  /** amount es AD/AP del LoL: se suma al AD/AP del LoL del portador antes de pasar a dados (1d6 cada 15 AD / 20 AP). */
+  lol?: boolean;
 };
 
 export type AbilityInnateShield = {
@@ -557,6 +629,8 @@ export type AbilityIsolated = {
   multiplier?: number;
   /** Valor de ralentización (%) que sustituye al del efecto si está aislado. */
   slowPct?: number;
+  /** Automático: cuenta como aislado cuando se elige exactamente 1 objetivo (Sembrar la destrucción); sin interruptor. */
+  singleTarget?: boolean;
 };
 
 /** Huecos de evolución permanente por rango de esta habilidad (normalmente la R). */
@@ -573,7 +647,7 @@ export type AbilityEvolve = {
   recast?: { times: number; turns: number };
   isolated?: AbilityIsolated;
   selfStatus?: AbilitySelfStatus;
-  recastOnTakedown?: { times: number; turns: number; max?: number; champion?: boolean };
+  recastOnTakedown?: { times: number; turns: number; max?: number; champion?: boolean; /** Reuso: se vuelve a usar pagando el coste (maná), sin gastar habilidad del turno y saltando el bloqueo por su efecto. */ manaOnly?: boolean };
   armArmedAa?: boolean;
 };
 
@@ -604,6 +678,14 @@ export type AbilityArmedAa = {
   effectOnLastCharge?: boolean;
   /** Si es true, al usarla también aplica el daño de la habilidad (además de armar). Por defecto no. */
   applyDamageOnUse?: boolean;
+  /** Daño fijo extra por rango (números del proyecto). */
+  flat?: number[];
+  /** Cada AA armado renueva la duración (turns). */
+  refreshOnHit?: boolean;
+  /** Si el AA es crítico, el daño extra también se multiplica por el crítico. */
+  critScales?: boolean;
+  /** No se puede volver a usar mientras queden AA armados (libre al gastarlos o al acabar la duración). */
+  lockWhileArmed?: boolean;
 };
 /** % de reducción de CA y RM del objetivo al acertar. */
 export type AbilityResistShred = {
@@ -667,6 +749,8 @@ export const abilityChargesSource = (name: string): string => cut(`charges:${abi
 export const abilityStacksSource = (name: string, targetId?: string): string =>
   cut(targetId ? `stacks:${abilityStackKey(name)}@${targetId}` : `stacks:${abilityStackKey(name)}`);
 export const abilityTrailSource = (name: string): string => cut(`trail:${abilityStackKey(name)}`);
+/** Bonus de la pasiva condicional (source cond:<habilidad>:<stat>, sin turnos: hasta quitarla). */
+export const abilityConditionalSource = (name: string): string => cut(`cond:${abilityStackKey(name)}`);
 export const abilityTrail = (bonuses: CombatBonus[] | undefined, name: string): CombatBonus | undefined =>
   (bonuses ?? []).find(bonus => bonus.source === abilityTrailSource(name) && (bonus.turns == null || bonus.turns > 0));
 export const abilityBuffSource = (name: string): string => cut(`buff:${abilityStackKey(name)}`);
@@ -682,6 +766,10 @@ export const abilityBreakSource = (name: string): string => cut(`break:${ability
 export const abilityRecastSource = (name: string): string => cut(`recast:${abilityStackKey(name)}`);
 export const abilityRecast = (bonuses: CombatBonus[] | undefined, name: string): CombatBonus | undefined =>
   (bonuses ?? []).find(bonus => bonus.source === abilityRecastSource(name) && bonus.amount > 0);
+/** Reuso por derribo (recastOnTakedown.manaOnly): paga el coste, no gasta habilidad del turno, ignora el bloqueo por su efecto. */
+export const abilityReuseSource = (name: string): string => cut(`reuse:${abilityStackKey(name)}`);
+export const abilityReuse = (bonuses: CombatBonus[] | undefined, name: string): CombatBonus | undefined =>
+  (bonuses ?? []).find(bonus => bonus.source === abilityReuseSource(name) && bonus.amount > 0);
 
 /** Evolución permanente: marcador 'buff' sin turnos (source evolve:<habilidad>). */
 export const abilityEvolveSource = (name: string): string => cut(`evolve:${abilityStackKey(name)}`);
@@ -727,18 +815,41 @@ export function applyEvolve(ability: Ability, evolved: boolean): Ability {
 export function grantAbilityRecast(
   bonuses: CombatBonus[],
   name: string,
-  recast: { times: number; turns: number; max?: number; champion?: boolean },
+  recast: { times: number; turns: number; max?: number; champion?: boolean; manaOnly?: boolean },
   newId: () => string,
   label?: string,
 ): CombatBonus[] {
-  const source = abilityRecastSource(name);
-  const existing = abilityRecast(bonuses, name);
+  const source = recast.manaOnly ? abilityReuseSource(name) : abilityRecastSource(name);
+  const existing = recast.manaOnly ? abilityReuse(bonuses, name) : abilityRecast(bonuses, name);
   const amount = Math.min(recast.max ?? 999, (existing?.amount ?? 0) + recast.times);
   const turns = recast.turns > 0 ? recast.turns : existing?.turns;
   return [
     ...bonuses.filter(bonus => bonus.source !== source),
     { id: newId(), stat: 'buff', amount, ...(turns ? { turns } : {}), source, label: (label ?? name).slice(0, 80) },
   ];
+}
+
+/**
+ * Asistencias (marca «dañado por» de 2 turnos en el derrotado): recasts / reusos «al matar o asistir» de las habilidades del asistente.
+ * El que da el golpe final los gana en su propia acción (sección de habilidades).
+ */
+export function takedownRecastGrants(
+  bonuses: CombatBonus[],
+  owned: { seal: string; name: string; rank: number; ability: Ability }[],
+  championVictim: boolean,
+  newId: () => string,
+): { bonuses: CombatBonus[]; log: string[] } {
+  let next = bonuses;
+  const log: string[] = [];
+  for (const entry of owned) {
+    if (entry.rank < 1) continue;
+    const mechanics = entry.ability.mechanics;
+    const rec = isAbilityEvolved(next, entry.name) && mechanics?.evolve?.recastOnTakedown ? mechanics.evolve.recastOnTakedown : mechanics?.recastOnTakedown;
+    if (!rec || (rec.champion && !championVictim)) continue;
+    next = grantAbilityRecast(next, entry.name, rec, newId, entry.name);
+    log.push(`${entry.seal} «${entry.name}»: ${rec.manaOnly ? 'reuso (paga maná, no gasta habilidad del turno)' : 'recast gratis'} por asistencia${rec.champion ? ' a un derribo de campeón' : ''} ×${rec.times}${rec.turns ? ` ${rec.turns} t.` : ' hasta usarlo'}${rec.max ? ` (máx. ${rec.max})` : ''}`);
+  }
+  return { bonuses: next, log };
 }
 
 export function armAbilityArmedAa(
@@ -1107,6 +1218,8 @@ export function shouldGainAbilityStack(options: {
   const { config, ownerName, trigger, abilityOnHit, damaged, usedRequires } = options;
   if (usedRequires && sameAbilityName(usedRequires.name, ownerName)) return false;
   if (trigger === 'on-hit') return stacksOnAa(config);
+  // Habilidades concretas que también ponen cargas al acertar (Abolladuras: Vault Breaker).
+  if (options.usedName && config.fromAbilities?.some(name => sameAbilityName(name, options.usedName!))) return config.requiresDamage === false || damaged;
   // «Aplica efectos de impacto» sigue sumando (compatibilidad: como un impacto).
   if (abilityOnHit) return true;
   if (!stacksOnAbilityHit(config)) return false;
@@ -1207,201 +1320,4 @@ export function passiveStatus(passive: Ability | undefined, rank = 1): { name: s
     duration,
     source: abilityStackKey(passive.name),
   };
-}
-
-/** Resumen corto para la ficha / el modal. */
-export function mechanicsSummary(mechanics: AbilityMechanics | undefined): string[] {
-  if (!mechanics) return [];
-  const list = (values: number[] | undefined) => (values ?? []).join(' / ');
-  const out: string[] = [];
-  if (mechanics.charges) out.push(`Cargas: empieza con ${mechanics.charges.start} (máx. ${mechanics.charges.max}); recarga 1 cada ${list(mechanics.charges.recharge) || '—'} t.`);
-  if (mechanics.stacks) {
-    const triggers = [stacksOnAa(mechanics.stacks) ? 'al AA' : '', stacksOnAbilityHit(mechanics.stacks) ? (mechanics.stacks.requiresDamage === false ? 'al acertar una habilidad' : 'al acertar una habilidad que dañe') : '', mechanics.stacks.onChampionTakedown ? 'al derribar un campeón' : '', mechanics.stacks.onNonChampionKill ? 'al derribar un no campeón' : '', mechanics.stacks.onChampionCc ? 'al aplicar control a un campeón' : ''].filter(Boolean).join(' / ') || 'sin disparador';
-    const extra = [
-      mechanics.stacks.perTarget ? '1 por enemigo alcanzado' : '',
-      mechanics.stacks.stat && mechanics.stacks.perStack?.length ? `+${list(mechanics.stacks.perStack)} ${mechanics.stacks.stat} por carga` : '',
-      mechanics.stacks.consumeAtMax ? 'al máximo las gasta' : '',
-      mechanics.stacks.onMaxHeal ? `al máximo cura${mechanics.stacks.onMaxHeal.flat?.length ? ` ${mechanics.stacks.onMaxHeal.flat.join(' / ')}${mechanics.stacks.onMaxHeal.flatByLevel ? ' (tramo de nivel)' : ''}` : ''}` : '',
-      mechanics.stacks.onMaxStatus ? `al máximo «${mechanics.stacks.onMaxStatus.name ?? 'estado'}»` : '',
-      mechanics.stacks.onMaxCooldown ? `intervalo de cura ${mechanics.stacks.onMaxCooldown} t.` : '',
-      mechanics.stacks.armArmedAaAtMax ? `al máximo arma el AA${mechanics.stacks.armArmedAaTurns ? ` ${mechanics.stacks.armArmedAaTurns} t.` : ''}` : '',
-    ].filter(Boolean);
-    out.push(`Cargas ${triggers}: duran ${mechanics.stacks.turns} t. (se refrescan), máx. ${mechanics.stacks.max}${extra.length ? `; ${extra.join('; ')}` : ''}${mechanics.stacks.required ? `; se activa con ${mechanics.stacks.required} (las gasta)` : ''}`);
-  }
-  if (mechanics.requireStacks) out.push(`Requiere ${mechanics.requireStacks.count} cargas de «${mechanics.requireStacks.from}»${mechanics.requireStacks.consume === false ? ' (no las gasta)' : ' (las gasta)'}`);
-  if (mechanics.permanentStacks) {
-    const perm = mechanics.permanentStacks;
-    const bits = [
-      perm.onAbilityChampionHit === false ? '' : '+1 por campeón enemigo único alcanzado con una habilidad que dañe',
-      perm.onTakedown ? `+${perm.takedownChampion ?? 1} al derribar campeón${perm.takedownOther ? ` / +${perm.takedownOther} si no es campeón` : ''}` : '',
-      perm.stat && perm.perStack?.length ? `+${list(perm.perStack)} ${perm.stat} por acumulación${perm.byLevel ? ' (tramos 1/6/11/16)' : ''}` : '',
-    ].filter(Boolean);
-    out.push(`Cargas permanentes (ficha)${bits.length ? `: ${bits.join('; ')}` : ''}`);
-  }
-  if (mechanics.grantPermanent) {
-    const grant = mechanics.grantPermanent;
-    const bits = [grant.maxPerCast ? `máx. ${grant.maxPerCast} por lanzamiento` : (grant.perConsumedStack ? '1 por carga consumida' : '1 por campeón único'), grant.onKill ? 'también al derribar súbditos/monstruos' : '', grant.perConsumedStack ? 'tantas como cargas consumidas' : ''].filter(Boolean);
-    out.push(`Concede cargas permanentes de «${grant.from}» (${bits.join('; ')})`);
-  }
-  if (mechanics.stackDamage) {
-    const dmg = mechanics.stackDamage;
-    const typ = dmg.type === 'physical' ? 'físico' : dmg.type === 'true' ? 'verdadero' : 'mágico';
-    out.push(`Daño extra ${typ}: ${list(dmg.pct)}% de las cargas permanentes de «${dmg.from}»${dmg.byLevel ? ' (tramos 1/6/11/16)' : ''}`);
-  }
-  if (mechanics.sectorShots) {
-    const shots = mechanics.sectorShots;
-    const when = shots.trigger === 'cast' ? 'al usar la habilidad' : shots.trigger === 'both' ? 'al acertar un AA o al usar la habilidad' : 'al acertar un AA';
-    out.push(`Disparos por sector: ${shots.count}, CD ${list(shots.cooldown) || '—'} t. cada uno${shots.byLevel ? ' (tramos 1/6/11/16)' : ''}${shots.gap?.length ? `; ${list(shots.gap)} t. entre usos` : ''}${shots.labels?.length ? ` (${shots.labels.join(', ')})` : ''}; ${when}`);
-  }
-  if (mechanics.toggle) {
-    const fixed = mechanics.toggle.fixedAttacks ? `; número de ataques fijo ${mechanics.toggle.fixedAttacks}` : '';
-    out.push(`Interruptor: duración ${list(mechanics.toggle.turns) || '—'} t. (0 = hasta desactivar)${fixed}`);
-  }
-  if (mechanics.execute) {
-    const exe = mechanics.execute;
-    out.push(`Execute si el objetivo está a ≤ ${exe.hpPct}% de su vida máx.${exe.fear ? ` · al lograrlo: «${exe.fear.name}»${exe.fear.value ? ` ${exe.fear.value}` : ''} ${exe.fear.turns} t. a cercanos` : ''}`);
-  }
-  if (mechanics.lifeSteal) out.push(`Aplica robo de vida (${mechanics.lifeSteal.efficacy}% de eficacia)`);
-  if (mechanics.buff) {
-    const parts = [
-      mechanics.buff.attackSpeed?.length ? `+${list(mechanics.buff.attackSpeed)}% vel. ataque` : '',
-      mechanics.buff.aaAd?.length ? `AA al ${list(mechanics.buff.aaAd)}% AD` : '',
-      mechanics.buff.aaAppliesPassive ? 'los AA aplican el estado de la pasiva' : '',
-    ].filter(Boolean);
-    out.push(`Al activar, ${mechanics.buff.turns} t.: ${parts.join(' · ') || 'sin valores'}`);
-  }
-  if (mechanics.appliesPassive) out.push('Aplica el estado de la pasiva a los objetivos');
-  if (mechanics.aaCritBonus) out.push(`AA: +${mechanics.aaCritBonus.pctPerFace || 0}% del daño por cada cara de prob. de crítico${mechanics.aaCritBonus.pctPerFace ? '' : ' (sin valor)'}`);
-  if (mechanics.critNoDamage) out.push('Los críticos no hacen daño extra');
-  if (mechanics.critDoublesPassive) out.push('Crítico: duplica el valor del estado de la pasiva');
-  for (const entry of mechanics.learnedStats ?? []) out.push(`Por tenerla aprendida: +${list(entry.values)} ${(STAT_BONUS_LABEL as Record<string, string>)[entry.stat] ?? entry.stat}`);
-  for (const entry of mechanics.levelThresholds ?? []) {
-    const bits = [
-      entry.rangeBonus ? `+${entry.rangeBonus} alcance` : '',
-      entry.aaWave ? `oleada al AA${entry.aaWave.type ? ` ${entry.aaWave.type}` : ''}${entry.aaWave.requiresMaxStacks ? ' (al máximo de cargas)' : ''}` : '',
-      entry.permanentMaxStacks ? 'cargas permanentes al máximo' : '',
-    ].filter(Boolean);
-    out.push(`Desde el nivel ${entry.level}${entry.name ? ` (${entry.name})` : ''}: ${bits.join(', ') || '—'}`);
-  }
-  if (mechanics.protect) out.push(`Al usarla: reducción de daño ${list(mechanics.protect.damageReductionPct)}% ${mechanics.protect.turns} t.${mechanics.protect.target === 'ally' ? ' al aliado' : mechanics.protect.target === 'allyOrSelf' ? ' al aliado o al portador' : ' al portador'}`);
-  if (mechanics.castPool) {
-    const pool = mechanics.castPool;
-    const parts = [...(pool.flat?.length ? [`${list(pool.flat)}${pool.flatByLevel ? ' (por tramo de nivel)' : ''}`] : []), ...pool.ratios.map(ratio => `${list(ratio.values)}% ${ratio.stat}`)];
-    if (pool.perChampionHit) parts.push(`${pool.perChampionHit.pct}% ${pool.perChampionHit.stat} por campeón enemigo alcanzado`);
-    const extra = [
-      pool.turns ? ` · ${pool.turns} t.` : '',
-      pool.requiresChampionHit ? ' · solo si alcanza a un campeón' : pool.requiresHit ? ' · solo si alcanza a un enemigo' : '',
-      pool.allAllies ? ' · a todos los aliados' : '',
-      pool.lowHpBonus ? ` · ×${pool.lowHpBonus.multiplier} si está por debajo del ${pool.lowHpBonus.belowHpPct}% de vida máx.` : '',
-      pool.delayTurns ? ` · se aplica tras ${pool.delayTurns} t. (o «Curar ahora»)` : '',
-    ].join('');
-    out.push(`Al usarla: ${pool.kind === 'shield' ? 'escudo' : 'cura'}${pool.target === 'ally' ? ' al aliado' : pool.alliesToo || pool.allAllies ? ' propio y a aliados' : ''} = ${parts.join(' + ') || '—'}${extra}`);
-  }
-  if (mechanics.charges?.reducePerChampionHit) out.push(`Cada campeón enemigo alcanzado (AA o habilidad) quita ${mechanics.charges.reducePerChampionHit} t. a la recarga`);
-  if (mechanics.recast) {
-    out.push(mechanics.recast.turns
-      ? `Recast gratis ×${mechanics.recast.times} durante ${mechanics.recast.turns} t.`
-      : `Recast gratis ×${mechanics.recast.times} hasta usarlo`);
-  }
-  if (mechanics.isolated?.multiplier) out.push(`Si el objetivo está aislado, el daño ×${mechanics.isolated.multiplier}`);
-  if (mechanics.isolated?.slowPct) out.push(`Si el objetivo está aislado, ralentización ${mechanics.isolated.slowPct}%`);
-  if (mechanics.castPool?.requiresSelfInArea) out.push('La cura/escudo solo si el portador está en el área');
-  if (mechanics.evolutions?.slots.length) out.push(`Concede ${mechanics.evolutions.slots.join('/')} evolución(es) permanente(s) según el rango`);
-  if (mechanics.evolve) out.push(`Se puede evolucionar a «${mechanics.evolve.name}» (elección permanente)`);
-  if (mechanics.returnStrike) out.push(`Vuelta: el mismo daño como ${mechanics.returnStrike.type === 'true' ? 'verdadero' : mechanics.returnStrike.type === 'physical' ? 'físico' : 'mágico'}`);
-  if (mechanics.takedownHeal) out.push('Al derribar, cura al portador');
-  if (mechanics.recastOnTakedown) {
-    const rec = mechanics.recastOnTakedown;
-    out.push(rec.turns
-      ? `Al matar/asistir: recast ×${rec.times} durante ${rec.turns} t.`
-      : `Al matar/asistir: recast ×${rec.times} hasta usarlo`);
-  }
-  if (mechanics.armedAa) out.push('AA armado: el siguiente AA a un campeón hace daño extra (hay que armarlo)');
-  if (mechanics.armArmedAa) out.push('Al usarla, arma el AA armado del portador');
-  if (mechanics.resistShred) out.push(`Al acertar: −${list(mechanics.resistShred.pct)}% CA y RM ${mechanics.resistShred.turns} t.`);
-  if (mechanics.aaOnHit) {
-    const hit = mechanics.aaOnHit;
-    const parts = [
-      hit.hp?.length ? `${list(hit.hp)}% ${hit.hpSource === 'current' ? 'vida actual' : hit.hpSource === 'missing' ? 'vida faltante' : hit.hpSource === 'bonus' ? 'vida bonus' : 'vida máx.'}` : '',
-      hit.apPer100 ? `+${hit.apPer100}% por 100 AP` : '',
-      hit.ad?.length ? `${list(hit.ad.map(value => value * 100))}% AD${hit.adSource === 'bonus' ? ' bonus' : ''}` : '',
-      hit.perTargetStacks ? `acumulable ${hit.perTargetStacks.turns} t.${hit.perTargetStacks.max ? ` (máx. ${hit.perTargetStacks.max})` : ''}` : '',
-    ].filter(Boolean);
-    out.push(`AA ${hit.always ? 'mientras esté aprendida' : 'mientras está activa'}: ${parts.join(' ')}${hit.type ? ` (${hit.type})` : ''}`);
-  }
-  if (mechanics.costStacks) out.push(`Cada uso en ${mechanics.costStacks.turns} t. suma ${mechanics.costStacks.amount} al coste (máx. ${mechanics.costStacks.max} acumulaciones)`);
-  if (mechanics.deathBurst) out.push(`Al morir: «${mechanics.deathBurst.name ?? 'Explosión'}» ${mechanics.deathBurst.turns} t.${mechanics.deathBurst.pct ? ` · +${mechanics.deathBurst.pct}% ${mechanics.deathBurst.stat ?? 'spe'}` : ''} y luego explota`);
-  if (mechanics.damageLowHp) {
-    const low = mechanics.damageLowHp;
-    out.push(`Daño ×${low.multiplier} si el objetivo está por debajo del ${low.belowHpPct}% de vida máx.${low.missingMaxBonusPct ? ` · hasta +${low.missingMaxBonusPct}% según vida faltante` : ''}`);
-  }
-  if (mechanics.selfStatus?.blocksRecast) out.push('No se puede recastear mientras dura el estado propio');
-  if (mechanics.selfStatus) {
-    const status = mechanics.selfStatus;
-    const mod = status.stat ? ` · ${status.stat}${status.pct ? ` ${status.pct}%` : ''}${status.amount ? ` ${status.amount > 0 ? '+' : ''}${status.amount}` : ''}` : '';
-    const fixed = status.fixedAttacks ? ` · número de ataques fijo ${status.fixedAttacks}` : '';
-    const byRank = status.pctValues ? ` · ${list(status.pctValues)}%` : status.amountValues ? ` · ${list(status.amountValues)}` : '';
-    const onlyChamp = status.requiresChampionHit ? ' · solo si alcanza a un campeón' : '';
-    const reduce = status.damageReductionValues?.length ? ` · reducción de daño ${list(status.damageReductionValues)}%` : '';
-    const more = status.stats?.length ? ` · +${status.stats.map(entry => entry.stat).join(', ')}` : '';
-    const flags = `${status.cancelable ? ' · se puede terminar' : ''}${status.blocksAbility === false ? ' · no bloquea la habilidad' : ''}${status.durationByStacks ? ` · duración según cargas de «${status.durationByStacks.from}»` : ''}`;
-    out.push(`Al usarla: «${status.name}»${status.value ? ` ${status.value}` : ''}${mod}${byRank}${fixed}${reduce}${more}${onlyChamp}${flags} en sí mismo ${status.turns} t.`);
-  }
-  if (mechanics.empoweredAa) {
-    const emp = mechanics.empoweredAa;
-    const bits = [
-      emp.healHpPct?.length ? `cura ${list(emp.healHpPct)}% de vida ${emp.hpSource && emp.hpSource !== 'max' ? emp.hpSource : 'máx.'}` : '',
-      emp.heal ? 'cura (plana / ratios)' : '',
-      emp.healPerTarget ? 'cura por enemigo alcanzado' : '',
-      emp.applyAbilityDamage ? 'aplica el daño de la habilidad al AA' : '',
-      `CD ${list(emp.cooldown) || '—'} t.${emp.byLevel ? ' (tramos 1/6/11/16)' : ''}`,
-      emp.reduceOnAbility ? `usar una habilidad: −${emp.reduceOnAbility} t.` : '',
-      emp.reduceOnStruck ? `recibir una habilidad: −${emp.reduceOnStruck} t.` : '',
-      emp.reduceOnAuto ? `AA: −${emp.reduceOnAuto} t.` : '',
-      emp.skipAboveHpPct ? `no si va por encima del ${emp.skipAboveHpPct}%` : '',
-    ].filter(Boolean);
-    out.push(`AA potenciado: ${bits.join('; ')}`);
-  }
-  if (mechanics.trap) {
-    const trap = mechanics.trap;
-    const erupt = trap.eruptEffectName ?? trap.eruptEffect?.[0]?.name;
-    out.push(`Efecto retrasado «${trap.name ?? 'Trampa'}»: ${trap.turns} t.${trap.applyOnPlace ? ' (primer golpe al colocar' : ' (se detona después'}${erupt ? `; Detonar: ${erupt}` : ''}${trap.damageOnDetonate === false ? '; Detonar sin daño' : ''})`);
-  }
-  if (mechanics.reduceEmpoweredAaOnHit) out.push(`Al acertar a un campeón, quita ${mechanics.reduceEmpoweredAaOnHit} t. al CD del AA potenciado`);
-  if (mechanics.costHpMaxPct) out.push(`También cuesta ${mechanics.costHpMaxPct}% de la vida máx.${mechanics.costHpMinCurrentPct ? ` (no se puede usar por debajo del ${mechanics.costHpMinCurrentPct}%)` : ''}`);
-  if (mechanics.noAction) out.push('No gasta la acción de habilidad');
-  if (mechanics.innateShield) {
-    const shield = mechanics.innateShield;
-    out.push(`Escudo automático = ${[...(shield.flat?.length ? [list(shield.flat)] : []), ...shield.ratios.map(ratio => `${list(ratio.values)}% ${ratio.stat}`)].join(' + ')} · al romperse CD ${list(shield.cooldown)} t.${shield.reducePerHit ? ` (−${shield.reducePerHit} t. por enemigo alcanzado)` : ''}`);
-  }
-  if (mechanics.allEnemies) out.push('Su efecto va a todos los enemigos del combate');
-  if (mechanics.spellShield) out.push(`Al usarla: «${mechanics.spellShield.status}» en sí mismo ${mechanics.spellShield.turns} t.; si se rompe, los bonus por tenerla aprendida × ${mechanics.spellShield.learnedMultiplier} durante ${mechanics.spellShield.breakTurns} t.`);
-  if (mechanics.effectRules?.rules.length) out.push(`Reglas de efecto: ${mechanics.effectRules.rules.length} (como las de los ítems)${mechanics.effectRules.cooldown ? ` · CD ${mechanics.effectRules.cooldown} t.${mechanics.effectRules.perTargetCooldown ? ' por objetivo' : ''}` : ''}`);
-  if (mechanics.castPool?.requiresSelfStatus) out.push('La cura/escudo solo si el estado propio ya está activo');
-  if (mechanics.onAbilityUse) out.push(`Al usar una habilidad: +${list(mechanics.onAbilityUse.attackSpeed)}% vel. ataque ${mechanics.onAbilityUse.turns} t.`);
-  if (mechanics.resetSectorShots) out.push(`Al usarla, reinicia ${mechanics.resetSectorShots.count} disparo(s) de «${mechanics.resetSectorShots.from}»${mechanics.resetSectorShots.requiresChampionHit ? ' si alcanza a un campeón' : ''}`);
-  if (mechanics.mark) {
-    const mark = mechanics.mark;
-    const when = mark.detonateOn === 'aa' ? 'el siguiente AA' : mark.detonateOn === 'ability' ? 'la siguiente habilidad' : 'el siguiente AA o habilidad';
-    const refund = mark.refundMana ? `; si la detona una habilidad, restaura maná${mark.refundMana.flat?.length ? ` ${list(mark.refundMana.flat)}` : ''}${mark.refundMana.refundCost ? ' + el coste de esa habilidad' : ''}` : '';
-    out.push(`Marca ${mark.turns} t.: ${when} contra el marcado la detona${mark.damageOnDetonate !== false ? ' (el daño va al detonar)' : ''}${mark.applyOnAbilityHit ? '; las habilidades de daño la aplican' : ''}${refund}`);
-  }
-  if (mechanics.selfStatuses?.length) {
-    for (const status of mechanics.selfStatuses) {
-      out.push(`Al usarla: «${status.name}» en sí mismo ${status.turns} t.${status.requiresSelfInArea ? ' (si está en el área / rastro)' : ''}`);
-    }
-  }
-  if (mechanics.selfInArea || mechanics.selfStatuses?.some(status => status.requiresSelfInArea) || mechanics.selfStatus?.requiresSelfInArea) {
-    out.push(mechanics.selfInAreaLabel ?? 'Estoy en el área');
-  }
-  if (mechanics.trailTurns) out.push(`Deja un rastro ${mechanics.trailTurns} t. (botón para aplicar los estados del rastro)`);
-  if (mechanics.centerEffect) out.push(`En el centro (a mano): «${mechanics.centerEffect.name}» ${mechanics.centerEffect.duration} t.`);
-  if (mechanics.armedAa?.charges && mechanics.armedAa.charges > 1) out.push(`Arma ${mechanics.armedAa.charges} AA${mechanics.armedAa.turns ? ` ${mechanics.armedAa.turns} t.` : ''}${mechanics.armedAa.effectOnLastCharge !== false && mechanics.armedAa.effectName ? `; «${mechanics.armedAa.effectName}» en el último` : ''}`);
-  if (mechanics.stacks?.countersPerTarget) out.push('Cargas por objetivo');
-  if (mechanics.strikes) out.push(`Golpes: ${list(mechanics.strikes.count)}${mechanics.strikes.perBonusAtkSpe ? ` +1 por cada ${mechanics.strikes.perBonusAtkSpe}% vel. ataque bonus` : ''}`);
-  if (mechanics.stacks?.onChampionTakedown) out.push('Gana 1 carga al derribar a un campeón');
-  if (mechanics.cleanse) out.push('Al usarla, limpia los controles de masas del portador');
-  if (mechanics.armedAa?.endsSelfStatus) out.push('El AA armado termina el estado propio de esta habilidad');
-  out.push(...describeCombatTraits(mechanics.combatTraits));
-  return out;
 }

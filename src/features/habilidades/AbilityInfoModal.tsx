@@ -17,11 +17,13 @@ type Props = {
   championResource?: ResourceId;
   /** Bonus de stats pasivo de la habilidad (activo, o lo que daría al aprenderla). */
   passiveBonus?: PassiveBadge;
+  /** Pasiva: los valores van por tramos de nivel («según el nivel»). */
+  byLevel?: boolean;
   onClose: () => void;
 };
 
 /** Ficha de una habilidad en solo lectura (descripción, coste, mecánicas, daño, efectos, área). */
-const AbilityInfoModal = ({ ability, kicker, image, rank, costNow, championResource, passiveBonus, onClose }: Props) => createPortal(
+const AbilityInfoModal = ({ ability, kicker, image, rank, costNow, championResource, passiveBonus, byLevel, onClose }: Props) => createPortal(
   <Modal onClose={onClose} backdropClassName="hab-modal-backdrop" className="hab-modal">
     <div className="hab-modal__cap"><div className="hab-modal__rod" /></div>
     <div className="hab-modal__body">
@@ -43,7 +45,7 @@ const AbilityInfoModal = ({ ability, kicker, image, rank, costNow, championResou
           <small>{passiveBonus.active ? 'Ya está sumado a las estadísticas (total, desglose y combate).' : 'Se sumará a las estadísticas cuando tenga al menos rango 1.'}</small>
         </div>
       )}
-      <AbilityView ability={ability} championResource={championResource} canEdit={false} onEdit={() => undefined} />
+      <AbilityView ability={ability} championResource={championResource} canEdit={false} onEdit={() => undefined} byLevel={byLevel} />
       <div className="hab-modal__actions">
         <button type="button" className="hab-modal__btn" onClick={onClose}>Cerrar</button>
       </div>

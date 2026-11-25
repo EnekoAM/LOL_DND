@@ -62,6 +62,7 @@ export const EFFECT_RULE_KINDS = [
   { id: 'damage-amp', label: 'Amplifica el daño' },
   { id: 'vulnerable', label: 'Vulnerable (el objetivo recibe +% de da\u00f1o)' },
   { id: 'burn', label: 'Quemadura (da\u00f1o al empezar cada turno del objetivo)' },
+  { id: 'poison', label: 'Veneno (da\u00f1o al empezar cada turno del objetivo)' },
   { id: 'execute', label: 'Ejecutar (vida por debajo de X%)' },
   { id: 'extra-action', label: 'Acción extra' },
   { id: 'cost-amp', label: 'Coste de habilidades +% (recurso de la barra)' },
@@ -364,6 +365,10 @@ export type EffectRule = {
   bounceLeftoverPct?: number;
   /** Da\u00f1o: fijo que sustituye al fijo contra no campeones (NPC / monstruos / personalizados). Mismo escalado (LoL / 10 si lolScale). */
   nonChampionFlat?: number;
+  /** Da\u00f1o: m\u00ednimo por golpe (mismo escalado: con lolScale, 20 = 2). Cadencia marcial: 2. */
+  minValue?: number;
+  /** Da\u00f1o: tope por golpe contra no campeones (NPC / monstruos / personalizados; con lolScale, 400 = 40). Cadencia marcial: 40. */
+  nonChampionMax?: number;
   /** Decae durante la duración (stat / velocidades con turnos): empieza entero y baja a partes iguales al empezar cada turno de quien lo tiene, hasta 0. */
   decays?: boolean;
   /** Cargas permanentes que suma cada disparo (por defecto 1; no pasa de maxStacks). */
@@ -376,7 +381,7 @@ export type EffectRule = {
 
 export type RuleAppliesTo = 'self' | 'target' | 'area' | 'nearby' | 'allies';
 /** Tipos de regla que por defecto van al objetivo (el resto, al portador). */
-export const TARGET_DEFAULT_KINDS: readonly string[] = ['damage', 'slow', 'status', 'execute', 'vulnerable', 'burn', 'shield-cut'];
+export const TARGET_DEFAULT_KINDS: readonly string[] = ['damage', 'slow', 'status', 'execute', 'vulnerable', 'burn', 'poison', 'shield-cut'];
 /** A quién puede ir cada tipo de regla (el primero es el de por defecto). */
 export function appliesToOptions(kind: string): { id: RuleAppliesTo; label: string }[] {
   const debuff = [{ id: 'target', label: 'Objetivo' }, { id: 'area', label: 'Objetivo + cercanos' }, { id: 'nearby', label: 'Solo cercanos (no el principal)' }] as const;
@@ -385,7 +390,7 @@ export function appliesToOptions(kind: string): { id: RuleAppliesTo; label: stri
       return [{ id: 'self', label: 'Portador' }, { id: 'allies', label: 'Aliados' }, { id: 'target', label: 'Objetivo (debuff)' }, { id: 'area', label: 'Objetivo + cercanos (debuff)' }, { id: 'nearby', label: 'Solo cercanos (debuff)' }];
     case 'heal': case 'shield': case 'shield-magic': case 'shield-physical': case 'temp-hp': case 'on-hit-buff':
       return [{ id: 'self', label: 'Portador' }, { id: 'allies', label: 'Aliados' }];
-    case 'damage': case 'slow': case 'burn': case 'shield-cut':
+    case 'damage': case 'slow': case 'burn': case 'poison': case 'shield-cut':
       return [...debuff];
     case 'status':
       return [...debuff, { id: 'self', label: 'Portador' }, { id: 'allies', label: 'Aliados' }];
@@ -618,6 +623,7 @@ export function ruleSummary(rule: EffectRule): string {
     case 'defer-damage': what = `${amount}% del da\u00f1o ${rule.damageTypes?.length ? rule.damageTypes.map(damageTypeLabel).join(' / ') : 'f\u00edsico / m\u00e1gico'} recibido (tras mitigaciones) se guarda y lo recibes como da\u00f1o verdadero repartido en ${rule.duration ?? 2} t. (al empezar cada turno tuyo; cada golpe nuevo suma y vuelve a repartir)`; break;
     case 'clear-effect': what = `quita tu \u00ab${rule.clearEffect || '?'}\u00bb (lo que quede, p. ej. el da\u00f1o diferido)`; break;
     case 'burn': what = `quemadura: ${amount} de da\u00f1o ${damageTypeLabel(rule.damageType ?? 'magic')} al empezar cada turno del objetivo (reaplicar renueva)`; break;
+    case 'poison': what = `veneno: ${amount} de da\u00f1o ${damageTypeLabel(rule.damageType ?? 'magic')} al empezar cada turno del objetivo (reaplicar renueva)`; break;
     case 'vulnerable': what = `${rule.statusName ?? 'Vulnerable'}: recibe +${amount}% de da\u00f1o${rule.damageTypes?.length ? ` ${rule.damageTypes.map(damageTypeLabel).join(' / ')}` : ''} (${rule.fromApplierOnly ? 'solo de quien lo aplica' : 'todas las fuentes'}, tras mitigaciones)`; break;
     case 'execute': what = `ejecuta si vida < ${num(rule.targetHpBelowPct ?? rule.hpBelowPct ?? 5)}%`; break;
     case 'extra-action': what = `acción extra${rule.action ? ` (${rule.action})` : ''}`; break;
@@ -647,6 +653,8 @@ export function ruleSummary(rule: EffectRule): string {
     rule.decays && !rule.permanent ? 'decae hasta 0' : '',
     rule.extendDuration ? 'reaplicar suma la duraci\u00f3n' : '',
     rule.nonChampionFlat != null ? `contra no campeones: ${num(rule.nonChampionFlat)}${rule.lolScale ? ' (LoL)' : ''}` : '',
+    rule.minValue != null ? `m\u00ednimo ${num(rule.minValue)}${rule.lolScale ? ' (LoL)' : ''}` : '',
+    rule.nonChampionMax != null ? `tope contra no campeones: ${num(rule.nonChampionMax)}${rule.lolScale ? ' (LoL)' : ''}` : '',
     rule.bounceStacks ? `${rule.bounceStacks} cargas: principal + hasta ${rule.bounceStacks - 1} adicionales (sobrantes +${num(rule.bounceLeftoverPct ?? 20)}% al principal)` : '',
     rule.stacksPerTrigger && rule.stacksPerTrigger > 1 ? `+${rule.stacksPerTrigger} cargas por activación` : '',
     rule.maxStacks && rule.kind !== 'effect-counter' ? `hasta ×${rule.maxStacks}` : '',
@@ -888,6 +896,8 @@ export function normalizeBonusConfig(raw: unknown): EffectBonusConfig | undefine
     if (finite(r.multiEnemyChampionPct) && r.multiEnemyChampionPct > 0) rule.multiEnemyChampionPct = r.multiEnemyChampionPct;
     if (finite(r.bounceStacks) && r.bounceStacks >= 2 && rule.kind === 'damage') rule.bounceStacks = Math.min(20, Math.floor(r.bounceStacks));
     if (finite(r.nonChampionFlat) && rule.kind === 'damage') rule.nonChampionFlat = r.nonChampionFlat;
+    if (finite(r.minValue) && r.minValue >= 0 && rule.kind === 'damage') rule.minValue = r.minValue;
+    if (finite(r.nonChampionMax) && r.nonChampionMax >= 0 && rule.kind === 'damage') rule.nonChampionMax = r.nonChampionMax;
     if (finite(r.bounceLeftoverPct) && r.bounceLeftoverPct >= 0 && rule.bounceStacks) rule.bounceLeftoverPct = Math.min(500, r.bounceLeftoverPct);
     if (r.extendDuration === true && (rule.kind === 'status' || rule.kind === 'slow' || rule.kind === 'vulnerable')) rule.extendDuration = true;
     if (r.decays === true && (rule.kind === 'stat' || rule.kind === 'attack-speed' || rule.kind === 'move-speed') && !rule.permanent) rule.decays = true;

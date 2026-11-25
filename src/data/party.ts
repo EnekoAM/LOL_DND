@@ -12,7 +12,36 @@ export type Party = {
   aumentosForPlayers: boolean;
   /** Ruleta de aumentos: % de cada rareza (suman 100) y coste en oro por tirada. */
   aumentoRoll: AumentoRoll;
+  /** Combo Breaker en combate (números editables por el admin). */
+  comboBreaker: ComboBreakerSettings;
 };
+
+/**
+ * Ruptura de control (Combo Breaker), campeones y players:
+ * inmovilizado requiredTurns de sus últimos windowTurns turnos → se limpia de todo CC e inmune a CC immuneTurns turnos.
+ */
+export type ComboBreakerSettings = {
+  /** Siempre true: la Ruptura vale para todos siempre (un false guardado se ignora). */
+  enabled: boolean;
+  windowTurns: number;
+  requiredTurns: number;
+  immuneTurns: number;
+};
+
+export const DEFAULT_COMBO_BREAKER: ComboBreakerSettings = { enabled: true, windowTurns: 4, requiredTurns: 3, immuneTurns: 2 };
+
+export function normalizeComboBreaker(raw: unknown): ComboBreakerSettings {
+  const src = raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
+  const int = (v: unknown, fallback: number, min: number, max: number) => (typeof v === 'number' && Number.isFinite(v) ? Math.max(min, Math.min(max, Math.trunc(v))) : fallback);
+  const d = DEFAULT_COMBO_BREAKER;
+  const windowTurns = int(src.windowTurns, d.windowTurns, 1, 10);
+  return {
+    enabled: true,
+    windowTurns,
+    requiredTurns: Math.min(windowTurns, int(src.requiredTurns, d.requiredTurns, 1, 10)),
+    immuneTurns: int(src.immuneTurns, d.immuneTurns, 0, 10),
+  };
+}
 
 export type AumentoRarityKey = 'plata' | 'oro' | 'prismatico';
 
@@ -64,6 +93,7 @@ export let PARTY: Party = {
   spawnTokens: { ...EMPTY_TOKENS },
   aumentosForPlayers: false,
   aumentoRoll: DEFAULT_AUMENTO_ROLL,
+  comboBreaker: DEFAULT_COMBO_BREAKER,
 };
 
 const listeners = new Set<() => void>();
@@ -98,6 +128,10 @@ export function partyAumentoRoll(): AumentoRoll {
   return PARTY.aumentoRoll;
 }
 
+export function partyComboBreaker(): ComboBreakerSettings {
+  return PARTY.comboBreaker;
+}
+
 function readError(body: unknown, fallback: string): string {
   if (body && typeof body === 'object' && 'error' in body && typeof body.error === 'string') return body.error;
   return fallback;
@@ -111,6 +145,7 @@ async function patchParty(
     spendSpawnToken?: SpawnTokenKind;
     aumentosForPlayers?: boolean;
     aumentoRoll?: AumentoRoll;
+    comboBreaker?: ComboBreakerSettings;
   },
   fallback: string,
 ): Promise<void> {
@@ -164,6 +199,11 @@ export async function saveAumentoRoll(roll: AumentoRoll): Promise<void> {
   await patchParty({ aumentoRoll: roll }, 'Error al guardar la ruleta de aumentos');
 }
 
+/** Solo admin: guarda los números de la Ruptura de control. */
+export async function saveComboBreaker(settings: ComboBreakerSettings): Promise<void> {
+  await patchParty({ comboBreaker: normalizeComboBreaker(settings) }, 'Error al guardar la Ruptura de control');
+}
+
 /** Gasta 1 token al tirar (jugador). */
 export async function spendSpawnToken(kind: SpawnTokenKind): Promise<void> {
   await patchParty({ spendSpawnToken: kind }, `Error al gastar token ${kind}`);
@@ -185,6 +225,10 @@ function sameRoll(prev: AumentoRoll, next: AumentoRoll): AumentoRoll {
     : next;
 }
 
+function sameCombo(prev: ComboBreakerSettings, next: ComboBreakerSettings): ComboBreakerSettings {
+  return (Object.keys(next) as (keyof ComboBreakerSettings)[]).every(key => prev[key] === next[key]) ? prev : next;
+}
+
 export function hydrateParty(party: Party): void {
   PARTY = {
     gold: party.gold,
@@ -194,6 +238,7 @@ export function hydrateParty(party: Party): void {
     spawnTokens: normalizeTokens(party.spawnTokens),
     aumentosForPlayers: party.aumentosForPlayers === true,
     aumentoRoll: sameRoll(PARTY.aumentoRoll, normalizeAumentoRoll(party.aumentoRoll)),
+    comboBreaker: sameCombo(PARTY.comboBreaker, normalizeComboBreaker((party as { comboBreaker?: unknown }).comboBreaker)),
   };
   emitParty();
 }

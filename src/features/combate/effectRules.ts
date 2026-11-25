@@ -86,6 +86,9 @@ function statNumber(value: unknown, roll = false): number {
 
 const SCALING_KEY: Partial<Record<ScalingStat, string>> = { armor: 'ac', bonusArmor: 'ac', mr: 'mr', bonusMr: 'mr', hp: 'hp', bonusHp: 'hp', mana: 'mana', bonusMana: 'mana', ad: 'ad', bonusAd: 'ad', ap: 'ap', critChance: 'critChance', manaRegen: 'manaRegen' };
 
+/** Valor de una stat de escalado (media, sin objetivo): AP / AD total del LoL, etc. Para curas de habilidades. */
+export const scalingStatValue = (stat: ScalingStat, ctx: EffectContext): number => scalingValue(stat, ctx, undefined, false);
+
 function scalingValue(stat: ScalingStat, ctx: EffectContext, target: TargetInfo | undefined, roll: boolean): number {
   const total = (key: string) => statNumber(ctx.stats[key], roll);
   const bonus = (key: string) => statNumber(ctx.stats.bonus?.[key]);
@@ -1359,7 +1362,7 @@ export async function fireEffectRules(options: {
         }
         result.changed = true;
       }
-      if ((rule.kind === 'damage' || rule.kind === 'burn') && effect.config.rules.some(entry => entry.unseenTurns || entry.kind === 'arm-aa') && trigger === 'on-hit') {
+      if ((rule.kind === 'damage' || rule.kind === 'burn' || rule.kind === 'poison') && effect.config.rules.some(entry => entry.unseenTurns || entry.kind === 'arm-aa') && trigger === 'on-hit') {
         if (!marker(bonuses, `armed-item:${effect.base}`)) {
           result.log.push(`${origin}: AA no armado${effect.config.rules.some(entry => entry.unseenTurns) ? ' (hace falta estar o haber estado invisible)' : ''}`);
           continue;
@@ -1570,11 +1573,20 @@ export async function fireEffectRules(options: {
           if (!callbacks.onTargetDamage || ruleTargets.length === 0) { manual(`${label}: ${rule.note || 'elegir objetivo del daño'}`); break; }
           // \u00abFijo contra no campeones\u00bb (Statikk: 60 \u2192 90): ese fijo en vez del normal si el objetivo no es campe\u00f3n.
           const vsRule = (id: string): EffectRule => rule.nonChampionFlat != null && !isBearer(id) && isNonChampion(id) ? { ...rule, flat: rule.nonChampionFlat } : rule;
+          // M\u00ednimo por golpe y tope contra no campeones (Cadencia marcial: 2 / 40); mismo escalado que el fijo.
+          const clampDamage = (id: string, value: number): { value: number; text: string } => {
+            const scale = rule.lolScale ? 10 : 1;
+            let out = value;
+            let text = '';
+            if (rule.minValue != null && out < rule.minValue / scale) { out = rule.minValue / scale; text += ` \u2192 m\u00ednimo ${fmt(out)}`; }
+            if (rule.nonChampionMax != null && !isBearer(id) && isNonChampion(id) && out > rule.nonChampionMax / scale) { out = rule.nonChampionMax / scale; text += ` \u2192 tope ${fmt(out)} (no campe\u00f3n)`; }
+            return { value: out, text };
+          };
           if (rule.delayTurns) {
             for (const id of ruleTargets) {
               const info = targetInfo(id, '');
               const calc = ruleBreakdown(vsRule(id), ctx, info, true);
-              const amount = Math.max(0, Math.ceil(calc.value));
+              const amount = Math.max(0, Math.ceil(clampDamage(id, calc.value).value));
               if (amount <= 0) continue;
               const pending = `pending-dmg:${effect.base}${rule.damageType ? `|${rule.damageType}` : ''}${rule.delayDeathArea ? '|area' : ''}:${id}`;
               bonuses = [...bonuses.filter(bonus => bonus.source !== pending), { id: `pdmg-${id}-${effect.base}`, stat: 'buff', amount, turns: rule.delayTurns, source: pending, label: `${label} → ${nameOf(id)}`.slice(0, 80) }];
@@ -1627,9 +1639,9 @@ export async function fireEffectRules(options: {
                 const vs = vsRule(id);
                 const calc = ruleBreakdown(vs, ctx, info ? { ...info, current: currentHp } : undefined, true);
                 const factor = (bounceFactor?.get(id) ?? 1) * (critical ? critMult : 1);
-                const value = calc.value * factor;
-                dealt = Math.max(0, Math.ceil(value));
-                calcText = `${vs !== rule ? '(no campe\u00f3n) ' : ''}${calc.text}${bounceFactor?.get(id) && bounceFactor.get(id) !== 1 ? ` \u00d7 ${fmt(Math.round(bounceFactor.get(id)! * 1000) / 1000)} (cargas sobrantes)` : ''}${critical ? ` \u00d7 ${fmt(critMult)} (cr\u00edtico)` : ''}${dealt !== value ? ` → ${fmt(dealt)} (redondeo ↑)` : ''}`;
+                const clamped = clampDamage(id, calc.value * factor);
+                dealt = Math.max(0, Math.ceil(clamped.value));
+                calcText = `${vs !== rule ? '(no campe\u00f3n) ' : ''}${calc.text}${clamped.text}${bounceFactor?.get(id) && bounceFactor.get(id) !== 1 ? ` \u00d7 ${fmt(Math.round(bounceFactor.get(id)! * 1000) / 1000)} (cargas sobrantes)` : ''}${critical ? ` \u00d7 ${fmt(critMult)} (cr\u00edtico)` : ''}${dealt !== clamped.value ? ` → ${fmt(dealt)} (redondeo ↑)` : ''}`;
                 return dealt;
               }, { damageType: type, ...(bearer ? { attackerId: bearer.id } : {}), fromRule: true, ...(critical ? { critical: true } : {}) });
               if (damage) {
@@ -2004,9 +2016,12 @@ export async function fireEffectRules(options: {
           }
           break;
         }
-        case 'burn': {
-          // Quemadura (Inflamar): da\u00f1o por tramo en el objetivo (bonus burn:<efecto>:<portador>|<tipo>); tramo al empezar cada turno del quemado.
-          if (!callbacks.onTargetBonuses) { manual(`${label}: quemadura (aplicar a mano)`); break; }
+        case 'burn':
+        case 'poison': {
+          // Quemadura (Inflamar) / Veneno: da\u00f1o por tramo en el objetivo (bonus burn:|poison:<efecto>:<portador>|<tipo>); tramo al empezar cada turno del afectado.
+          const poison = rule.kind === 'poison';
+          const dotWord = poison ? 'veneno' : 'quemadura';
+          if (!callbacks.onTargetBonuses) { manual(`${label}: ${dotWord} (aplicar a mano)`); break; }
           const all = trigger === 'on-ability-damage' && to === 'target' && options.allTargetIds?.length ? [...new Set(options.allTargetIds)] : ruleTargets;
           const ids = all.filter(id => !isBearer(id) && participants.some(p => p.id === id && !p.defeated));
           const type = rule.damageType ?? 'magic';
@@ -2017,18 +2032,18 @@ export async function fireEffectRules(options: {
             const calc = ruleBreakdown(rule, ctx, targetInfo(id, ''), true);
             const per = Math.max(0, Math.ceil(calc.value));
             if (!(per > 0)) continue;
-            const source = burnSource(effect.base, bearer?.id ?? '', type);
+            const source = burnSource(effect.base, bearer?.id ?? '', type, poison);
             const had = (participants.find(p => p.id === id)?.bonuses ?? []).some(bonus => bonus.source === source);
             const undo = await callbacks.onTargetBonuses(id, current => [...current.filter(bonus => bonus.source !== source), { id: newBonusId(), stat: 'buff', amount: per, turns: ticks, source, label: `${label}${bearer ? ` (de ${bearer.name})` : ''}`.slice(0, 80) }]);
             if (undo) result.undos.push(undo);
             done.push(nameOf(id));
-            result.log.push(`${origin}: quemadura a ${nameOf(id)}${had ? ' (renueva)' : ''}: ${fmt(per)} de da\u00f1o ${DAMAGE_WORD[type]} al empezar cada turno suyo \u00d7 ${ticks} t. = ${fmt(per * ticks)} en total (${calc.text})`);
+            result.log.push(`${origin}: ${dotWord} a ${nameOf(id)}${had ? ' (renueva)' : ''}: ${fmt(per)} ${DAMAGE_WORD[type]}/turno \u00d7 ${ticks} t. (${calc.text})`);
           }
           if (done.length) {
-            result.notes.push(`${label}: quemadura a ${done.join(', ')}`);
-            result.chips.push({ kind: 'debuff', text: `\u{1F525} ${done.join(', ')}`, title: `${label}: quemadura` });
+            result.notes.push(`${label}: ${dotWord} a ${done.join(', ')}`);
+            result.chips.push({ kind: 'debuff', text: `${poison ? '\u2620\uFE0F' : '\u{1F525}'} ${done.join(', ')}`, title: `${label}: ${dotWord}` });
             if (rule.cooldownOnProc) procCooldown = true;
-            // AA armado (Sabotaje): la quemadura del AA lo gasta.
+            // AA armado (Sabotaje): la quemadura / veneno del AA lo gasta.
             if (trigger === 'on-hit' && marker(bonuses, `armed-item:${effect.base}`) && effect.config.rules.some(entry => entry.kind === 'arm-aa')) {
               bonuses = bonuses.filter(bonus => bonus.source !== `armed-item:${effect.base}`);
               result.changed = true;
@@ -2484,15 +2499,15 @@ export async function fireEffectRules(options: {
       for (const id of targetIds.filter(id => !marked.includes(id))) {
         const left = marker(participants.find(p => p.id === id)?.bonuses ?? [], source)?.turns ?? 0;
         result.notes.push(`${effect.name}: ${nameOf(id)} sin marca (CD ${left} t.)`);
-        result.chips.push({ kind: 'cd', text: `${effect.name}: ${nameOf(id)} en CD ${left} t.` });
-        result.log.push(`${effect.name} (${effect.item}): ${nameOf(id)} sin marca de ${bearerName} (CD ${left} t. restantes) → no se aplica`);
+        result.chips.push({ kind: 'cd', text: `${effect.name}: ${nameOf(id)} inmune ${left} t.` });
+        result.log.push(`${effect.name} (${effect.item}): ${nameOf(id)} sigue inmune a este efecto de ${bearerName} (${left} t. restantes) → no se aplica`);
       }
       if (marked.length === 0) continue;
       const turns = config.cdStart === 'on-end' ? Math.max(0, config.duration ?? 0) + config.cooldown : config.cooldown;
       for (const id of marked) {
-        const undo = await callbacks.onTargetBonuses(id, current => setMarker(current, 'cooldown', source, turns, `${effect.name} (de ${bearer.name})`.slice(0, 80)));
+        const undo = await callbacks.onTargetBonuses(id, current => setMarker(current, 'cooldown', source, turns, `${effect.name} (inmune; de ${bearer.name})`.slice(0, 80)));
         if (undo) result.undos.push(undo);
-        result.chips.push({ kind: 'mark', text: `Marca ${effect.name} · ${nameOf(id)} → CD ${turns} t.`, title: 'Marca consumida; el CD queda en ese objetivo' });
+        result.chips.push({ kind: 'mark', text: `${effect.name} (inmune) · ${nameOf(id)} ${turns} t.`, title: 'El objetivo queda inmune a este efecto de este portador durante esos turnos (no es un control)' });
         result.log.push(`${effect.name} (${effect.item}): marca de ${bearerName} consumida en ${nameOf(id)} → CD ${turns} t. en ${nameOf(id)}${config.cdStart === 'on-end' ? ` (${config.duration ?? 0} de efecto + ${config.cooldown} de CD)` : ''}${levelCdNote}`);
       }
       result.notes.push(`${effect.name}: marca de ${marked.map(nameOf).join(', ')} (CD ${turns} t. en el objetivo)`);

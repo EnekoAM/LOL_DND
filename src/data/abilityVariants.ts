@@ -64,6 +64,12 @@ export function abilityPhase(ability: Ability, index: number): Ability {
   if (variant.effectTarget === 'enemy') resolved.effectTarget = 'enemy';
   else if (variant.effectTarget === 'self') delete resolved.effectTarget;
   if (variant.effectName) resolved.effectName = variant.effectName;
+  if (variant.noEffect) {
+    delete resolved.effect;
+    delete resolved.effectDuration;
+    delete resolved.effectTarget;
+    delete resolved.effectName;
+  }
   if (variant.area) resolved.area = variant.area;
   if (variant.requiresStacks || variant.stackDamage) {
     resolved.mechanics = { ...(base.mechanics ?? {}) };

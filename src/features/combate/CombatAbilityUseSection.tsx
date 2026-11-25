@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type SetStateAction } from 'react';
 import { useSyncExternalStore } from 'react';
 import { BASIC_MAX_RANK, MILESTONE_RANKS, ULT_MAX_RANK, milestoneRank, normalizeRanks, type RankedSlot } from '../../data/abilityRanks';
 import { bonusAbilityPoints } from '../../data/permanentStacks';
@@ -7,12 +7,12 @@ import { participantChampion, participantNpc, type CombatNpcSheet } from '../../
 import { applyAaMark, applyEnemyUltimateTraits, auraToggleBonus, cannotAct, cannotUseAbilities, captureEffect, captureSource, extraManaFromAuras, formidableAaBonus, forcedTargetId, guardEffect, isCaptured, isEnemyOf, isInAura, isPackTacticsOn, packTacticsHitBonus, packTacticsToggleBonus, tauntEffect } from '../../data/combatTraits';
 import type { CombatBonus, CombatEffect, CombatParticipant, SourcedEffectInput } from '../../data/combat';
 import { firePassives, newBonusId, type PassiveResult } from './combatBonuses';
-import { abilityBreakSource, abilityBuff, abilityBuffSource, abilityBuffStatSource, abilityCharges, abilityRecast, abilityRecastSource, abilitySelfStatSource, abilityShieldSource, abilityStacks, abilityStacksSource, abilityFixedAttacks, abilityFixedAttacksSource, abilityToggle, abilityToggleSource, abilityTrap, abilityTrapSource, empoweredAaState, startEmpoweredAaCooldown, reduceEmpoweredAaCooldown, gainAbilityStack, isCrowdControlEffectName, abilityStackHealCdSource, isBelowExecuteThreshold, passiveStatus, rankValue, reduceChargeRecharge, sectorShotState, selfStatusStatBonus, spendAbilityCharge, grantAbilityCharge, spendSectorShot, stacksRequirement, type AbilityExecute, readPermanentAbilityStacks, stackDamageAmount, permanentAbilityStackSource, sameAbilityName, applyEvolve, isAbilityEvolved, abilityEvolveSource, abilityArmedAaMarker, abilityArmedAaSource, armAbilityArmedAa, abilityTrail, abilityTrailSource, grantAbilityRecast, evolutionSlotCount, evolvedAbilityCount, stackedAbilityCost, gainAbilityCostStack, abilityCostStackCount, abilityDeathBurst, abilityDeathBurstSource, abilityResistShredSource, abilityAaOnHitActive, aaOnHitDamage, damageLowHpMultiplier, abilityStrikeCount, resolveSelfStatusTurns, sectorShotTrigger, sectorGapSource, resetSectorShots, incomingDamageReductionPct, abilitySelfDrSource, abilityAaOnHitStackSource, abilityStackMaxStatusSource, hasPermanentMaxStacks, mergedAaWave } from '../../data/abilityMechanics';
+import { abilityBreakSource, abilityConditionalSource, abilityBuff, abilityBuffSource, abilityBuffStatSource, abilityCharges, abilityRecast, abilityRecastSource, abilityReuse, abilityReuseSource, abilitySelfStatSource, abilityShieldSource, abilityStacks, abilityStacksSource, abilityFixedAttacks, abilityFixedAttacksSource, abilityToggle, abilityToggleSource, abilityTrap, abilityTrapSource, empoweredAaState, startEmpoweredAaCooldown, reduceEmpoweredAaCooldown, gainAbilityStack, isCrowdControlEffectName, abilityStackHealCdSource, isBelowExecuteThreshold, passiveStatus, rankValue, reduceChargeRecharge, sectorShotState, selfStatusStatBonus, spendAbilityCharge, grantAbilityCharge, spendSectorShot, stacksRequirement, type AbilityExecute, readPermanentAbilityStacks, stackDamageAmount, permanentAbilityStackSource, sameAbilityName, applyEvolve, isAbilityEvolved, abilityEvolveSource, abilityArmedAaMarker, abilityArmedAaSource, armAbilityArmedAa, abilityTrail, abilityTrailSource, grantAbilityRecast, evolutionSlotCount, evolvedAbilityCount, stackedAbilityCost, gainAbilityCostStack, abilityCostStackCount, abilityDeathBurst, abilityDeathBurstSource, abilityResistShredSource, abilityAaOnHitActive, aaOnHitDamage, damageLowHpMultiplier, abilityStrikeCount, resolveSelfStatusTurns, sectorShotTrigger, sectorGapSource, resetSectorShots, incomingDamageReductionPct, abilitySelfDrSource, abilityAaOnHitStackSource, abilityStackMaxStatusSource, hasPermanentMaxStacks, mergedAaWave } from '../../data/abilityMechanics';
 import { participantHp, participantHpPools } from './combatHp';
 import { innateCdSource, innateShieldSource, pendingHealSource, reduceInnateCooldowns } from './innateShield';
 import { CHIP_ICON, fmt, rollText, type ResultChip } from './combatResult';
 import { logCombat } from './combatConsole';
-import { critMultiplier, effectiveResistLine, hitRollLines } from './combatMitigation';
+import { critMultiplier, defenseLine } from './combatMitigation';
 import { permanentStackSaver } from '../../data/permanentStacks';
 import { useNamedEffectDescriptions } from '../../data/namedEffectDescriptions';
 import { participantAbilities, stackGainOwners } from './abilityRules';
@@ -23,6 +23,8 @@ import { PLAYERS, PLAYER_ABILITY_SLOTS, type Player, type PlayerListPatch } from
 import { championResourceBar, type ResourceId } from '../../data/resources';
 import { abilityActiveEffectKey, abilityCooldownKey, abilityStackKey, readActiveEffect, readCooldown, readStack } from '../../data/stacks';
 import { cx } from '../../lib/cx';
+import { scalingStatValue } from './effectRules';
+import { LOL_SCALE } from '../../data/effectBonus';
 import { abilityPhase, abilityPhaseCount, abilityPhaseKey, clampPhase, hasVariants, isChoosePhases, phaseLabels } from '../../data/abilityVariants';
 import PhaseTabs from '../habilidades/PhaseTabs';
 import ResourceChip from '../../components/ResourceChip';
@@ -30,22 +32,23 @@ import AbilityCost from '../../components/AbilityCost';
 import AbilityInfoModal from '../habilidades/AbilityInfoModal';
 import { passiveBonusBadge } from '../players/abilityPassiveStats';
 import { resolveAbilityResource } from '../../data/resources';
-import { basicAttackEntries } from '../../data/players';
 import SpellCard, { SPELL_TYPE_LABEL, type SpellTone } from '../players/SpellCard';
 import StackCounter from '../players/StackCounter';
 import CooldownControl from '../players/CooldownControl';
 import { BarInputs } from './CombatBar';
-import { actionLimitsFor, actionsLeft, basicAttackPct, leftoverAfterAttackLimitChange, withFixedAttacks } from './combatActions';
+import { actionLimitsFor, actionsLeft, leftoverAfterAttackLimitChange, withFixedAttacks } from './combatActions';
 import { consumeSpellShields, hasCinderbloom, healFromManaSpent, participantItems } from './itemCombatHooks';
 import { damageTargets, targetHpLine, type TargetDamageFn } from './combatHp';
 import { useAppRole } from '../../data/appRoleContext';
 import CombatTargetPicker from './CombatTargetPicker';
-import { expectedDamageStat, expectedItemAdFromDice, formatHpAdBonus, hpDamageAmount, rollDamageStat } from '../players/abilityDamage';
+import { expectedDamageStat, expectedItemAdFromDice, formatHpAdBonus, formatHpPctBreakdown, hpDamageAmount, rollDamageStat } from '../players/abilityDamage';
 import { formatDamageAmount, formatDamageType } from './combatAbilityUse';
 import { championDamageContext } from '../calculos/championDamage';
 import { playerBonusLine, playerMaxHp, playerTotalLine, speedOverflow } from '../calculos/playerTotals';
 import { hasDamageScaling } from '../players/abilityDamage';
 import { participantRollAmps, rollAbilityDamageFor } from './combatRollAmps';
+import { STAT_BONUS_LABEL } from '../calculos/statLine';
+import { rollScalingStat } from './abilityStatRoll';
 import { abilityRollAmpChips, abilityRollAmpLines, ampRoll, rollAmpChips, rollAmpLines } from '../../data/rollAmps';
 import {
   formatDiceBreakdown,
@@ -314,13 +317,29 @@ export default function CombatAbilityUseSection({
   // El deshacer se ejecuta más tarde: usa siempre el último estado del combate.
   const combatPatchRef = useRef(onCombatPatch);
   combatPatchRef.current = onCombatPatch;
-  const [lastUse, setLastUse] = useState<LastUse | null>(null);
+  const [lastUse, setLastUseRaw] = useState<LastUse | null>(null);
+  /** Deshacer de escudos de hechizos rotos en la acción en curso: se enganchan al resultado que se muestre después (el de esa acción). */
+  const pendingShieldUndos = useRef<(() => Promise<void>)[]>([]);
+  const setLastUse = useCallback((value: SetStateAction<LastUse | null>) => {
+    if (typeof value === 'function' || !value || !pendingShieldUndos.current.length) { setLastUseRaw(value); return; }
+    const undos = pendingShieldUndos.current.splice(0).reverse();
+    const base = value.undo;
+    setLastUseRaw({ ...value, undo: () => { void (async () => { await base?.(); for (const undo of undos) await undo(); })(); } });
+  }, []);
   /** Ataque básico esperando objetivo. */
-  const [attackPick, setAttackPick] = useState<'AD' | 'AP' | null>(null);
+  const [attackPick, setAttackPick] = useState(false);
   const [trapPicking, setTrapPicking] = useState<AbilityRow | null>(null);
   /** Habilidad cuya ficha (descripción) está abierta. */
   const [infoRow, setInfoRow] = useState<AbilityRow | null>(null);
   const [centerPicking, setCenterPicking] = useState<{ row: AbilityRow; candidates: string[] } | null>(null);
+  /** Explosión de una marca con área (areaPick): ¿a qué otros enemigos alcanza? Cola por si se detonan varias. */
+  type ExplosionPick = { row: AbilityRow; amount: number; centerId: string; candidates: string[] };
+  const [explosionPicking, setExplosionPicking] = useState<ExplosionPick | null>(null);
+  const pendingExplosions = useRef<ExplosionPick[]>([]);
+  const flushExplosions = () => {
+    const nextPick = pendingExplosions.current.shift();
+    if (nextPick) setExplosionPicking(nextPick);
+  };
   /** «Crít.»: el player ha sacado crítico en su tirada; el daño físico base de la acción × DAÑO CRÍT. Se apaga tras usarlo. */
   const [crit, setCrit] = useState(false);
   const [isolated, setIsolated] = useState(false);
@@ -340,7 +359,7 @@ export default function CombatAbilityUseSection({
     setLocalPhases({});
     setLastUse(null);
     setError(null);
-    setAttackPick(null);
+    setAttackPick(false);
     setTrapPicking(null);
     setPickingPhase(undefined);
     setCrit(false);
@@ -405,17 +424,29 @@ export default function CombatAbilityUseSection({
       : npc
         ? { ad: 0, ap: 0, ...(npc.stats ?? {}) }
         : null;
-  const adForHpDamage = (damage: Ability['damage'] | undefined, stats: { ad?: unknown; bonus?: { ad?: unknown } } | null | undefined) => {
-    if (!damage?.hpAdPer100) return 0;
-    if (damage.hpAdSource === 'itemDiceAvg') return expectedItemAdFromDice(participantItems(participant));
-    if (!stats) return 0;
-    const source = damage.hpAdSource === 'total' ? stats.ad : stats.bonus?.ad;
-    return expectedDamageStat(typeof source === 'number' || typeof source === 'string' ? source : undefined);
+  type HitAdRoll = { value: number; text: string };
+  /**
+   * AD del tramo de «% de vida por cada N de AD»: la TIRADA de los dados (regla del proyecto).
+   * «3,5 % por cada 100» = 0,035 % por cada punto de la tirada. hitRoll = la tirada del golpe que lo activa.
+   */
+  const adForHpDamageRoll = (damage: Ability['damage'] | undefined, stats: { ad?: unknown; bonus?: { ad?: unknown } } | null | undefined, hit?: HitAdRoll): HitAdRoll => {
+    if (!damage?.hpAdPer100) return { value: 0, text: '' };
+    if (damage.hpAdSource === 'itemDiceAvg') {
+      const value = expectedItemAdFromDice(participantItems(participant));
+      return { value, text: 'media de dados de AD de ítems' };
+    }
+    if (damage.hpAdSource === 'hitRoll' && hit) return hit;
+    if (!stats) return { value: 0, text: '' };
+    const rolled = rollScalingStat(damage.hpAdSource === 'bonus' || damage.hpAdSource == null ? 'bonusAd' : 'ad', stats as Record<string, unknown>, Math.random, participantRollAmps(participant));
+    if (!rolled) return { value: 0, text: '' };
+    return { value: rolled.value, text: `${rolled.label}${damage.hpAdSource === 'hitRoll' ? ' (tirada nueva: no había golpe)' : ''}` };
   };
-  const hpAmountFor = (damage: Ability['damage'] | undefined, rank: number, target?: CombatParticipant | null, stats?: { ad?: unknown; bonus?: { ad?: unknown } } | null) => {
-    const hp = hpForDamage(damage, target);
-    if (!hp) return 0;
-    return hpDamageAmount(damage, rank, hp, adForHpDamage(damage, stats ?? ownerDamageStats()));
+  const adForHpDamage = (damage: Ability['damage'] | undefined, stats: { ad?: unknown; bonus?: { ad?: unknown } } | null | undefined, hit?: HitAdRoll) => adForHpDamageRoll(damage, stats, hit).value;
+  /** Tope del daño de % de vida contra no campeones (hpCapNonChampion). */
+  const capHpNonChampion = (damage: Ability['damage'] | undefined, who: CombatParticipant | null | undefined, amount: number): { amount: number; capped: boolean } => {
+    const cap = damage?.hpCapNonChampion;
+    if (!cap || !who || who.kind === 'champion' || who.kind === 'player' || amount <= cap) return { amount, capped: false };
+    return { amount: cap, capped: true };
   };
   const prevActions = participant.actionsLeft;
   const actionsAfterFixedAttacks = (bonuses: typeof participant.bonuses, spentAbilities = false) => {
@@ -514,6 +545,8 @@ export default function CombatAbilityUseSection({
   const phaseOf = (row: AbilityRow): number => {
     const key = abilityPhaseKey(row.name);
     const local = localPhases[key];
+    // Recast «solo mientras dure su efecto»: sin recast vivo se vuelve a la fase 1 (p. ej. la Miopía se quitó de todos sin recastear).
+    if (row.ability.mechanics?.recast?.whileEffect && abilityPhaseCount(row.ability) > 1 && !isChoosePhases(row.ability) && !recastLive(row)) return 0;
     return clampPhase(row.ability, typeof local === 'number' ? local : participant.abilityPhases?.[key]);
   };
   const activeAbility = (row: AbilityRow, phase = phaseOf(row)): Ability => abilityPhase(row.ability, phase);
@@ -554,7 +587,7 @@ export default function CombatAbilityUseSection({
       return runAbility(row, chosenPhase, []);
     }
     if (enemy || damaging || allyCast || traitPick) {
-      setAttackPick(null);
+      setAttackPick(false);
       setPickingKey(row.key);
       setPickingAbility(ability);
       setPickingPhase(chosenPhase);
@@ -677,7 +710,9 @@ export default function CombatAbilityUseSection({
     const mechanics = row.ability.mechanics;
     const toggleOn = !!mechanics?.toggle && !!abilityToggle(participant.bonuses, row.name);
     const selfOn = !!(participant.effects.find(effect => effect.source === `ability:${row.name}`) || (participant.bonuses ?? []).some(bonus => bonus.source === abilitySelfStatSource(row.name) || (bonus.source ?? '').startsWith(`${abilitySelfStatSource(row.name)}:`) || bonus.source === abilitySelfDrSource(row.name)));
-    const recastOn = !!abilityRecast(participant.bonuses, row.name);
+    const recastOn = !!recastLive(row);
+    // Reuso por derribo: paga el coste normal, no gasta habilidad del turno y se salta el bloqueo por su efecto.
+    const reuseOn = !recastOn && !!abilityReuse(participant.bonuses, row.name);
     const noAction = row.ability.mechanics?.noAction === true;
     const skipCost = spend.kind === 'none' || recastOn || toggleOn;
     const baseCost = skipCost ? 0 : stackedAbilityCost(parseAbilityCost(ability.cost, row.rank) ?? 0, participant.bonuses, row.name, ability.mechanics?.costStacks);
@@ -712,15 +747,20 @@ export default function CombatAbilityUseSection({
       if (sectorShotState(participant.bonuses, row.name, shots.count).ready <= 0) return;
     }
     // Sin CD: no se puede usar mientras su propio efecto siga activo.
-    if ((!recastOn || ability.mechanics?.selfStatus?.blocksRecast) && mechanics?.selfStatus?.blocksAbility !== false && activeEffectOf(row)) return;
+    if (!reuseOn && (!recastOn || ability.mechanics?.selfStatus?.blocksRecast) && mechanics?.selfStatus?.blocksAbility !== false && activeEffectOf(row)) return;
 
     let headline = `${row.seal} «${row.name}»`;
     let damageTotal = 0;
+    /** Tirada de AD de este golpe (para «% de vida por punto de la tirada del golpe»). */
+    let hitAdRoll: HitAdRoll | undefined;
     let detail: string | undefined;
     const abilityLog: string[] = [`${row.seal} «${row.name}»${phaseNote} de ${participant.name}`];
     if (costAmp > 0 && cost > 0) abilityLog.push(`Coste +${fmt(costAmp)}% (efectos activos): ${fmt(baseCost + auraMana)} \u2192 ${fmt(cost)}`);
     const critOn = crit;
     const isolatedOn = isolated;
+    // «Un solo objetivo» (isolated.singleTarget): se aplica solo si se elige exactamente 1 objetivo.
+    const isoAuto = !!ability.mechanics?.isolated?.singleTarget && targetIds.length === 1;
+    const isoOn = isoAuto || (isolatedOn && !ability.mechanics?.isolated?.singleTarget);
     const inAreaOn = selfInArea;
     setCrit(false);
     setIsolated(false);
@@ -740,17 +780,19 @@ export default function CombatAbilityUseSection({
             : null;
         if (!stats) return;
         const result = rollAbilityDamageFor(participant, ability.damage!, stats, row.rank);
+        const adPart = result.contributions.find(entry => entry.stat === 'ad');
+        if (adPart) hitAdRoll = { value: adPart.amp.total, text: `tirada de AD${adPart.source === 'bonus' ? ' bonus' : ''} de «${row.name}»` };
         // Crítico: solo si la habilidad hace daño físico (el mágico / verdadero / mixto no critea).
         const critical = critOn && abilityIsPhysical(ability);
         abilityCritical = critical;
         const noCrit = critical ? critNoDamageOwner() : undefined;
         const mult = critical && !noCrit ? critMultiplier(stats as Record<string, unknown>) : 1;
         damageTotal = critical && !noCrit ? Math.ceil(result.total * mult) : result.total;
-        if (isolatedOn && ability.mechanics?.isolated?.multiplier) {
+        if (isoOn && ability.mechanics?.isolated?.multiplier) {
           const before = damageTotal;
           damageTotal = Math.ceil(damageTotal * ability.mechanics.isolated.multiplier);
-          abilityLog.push(`Objetivo aislado: ${fmt(before)} × ${ability.mechanics.isolated.multiplier} = ${fmt(damageTotal)}`);
-          abilityChips.push({ kind: 'buff', text: `Aislado ×${ability.mechanics.isolated.multiplier}`, title: `Daño ${fmt(before)} × ${ability.mechanics.isolated.multiplier}` });
+          abilityLog.push(`${isoAuto ? 'Un solo objetivo alcanzado' : 'Objetivo aislado'}: ${fmt(before)} × ${ability.mechanics.isolated.multiplier} = ${fmt(damageTotal)}`);
+          abilityChips.push({ kind: 'buff', text: `${isoAuto ? 'Un objetivo' : 'Aislado'} ×${ability.mechanics.isolated.multiplier}`, title: `Daño ${fmt(before)} × ${ability.mechanics.isolated.multiplier}` });
         }
         headline = formatUseHeadline(row.seal, { kind: 'roll', total: damageTotal, type: ability.damage?.type });
         if (critical) headline = headline.replace(/^(\S+)/, '$1 CRÍTICO');
@@ -759,7 +801,7 @@ export default function CombatAbilityUseSection({
         abilityChips.push(...abilityRollAmpChips(result));
         abilityLog.push(
           `Daño${ability.damage?.type ? ` ${ability.damage.type}` : ''} (rango ${row.rank}) = ${result.contributions.map(entry =>
-            `${fmt(entry.scaling * 100)}% ${entry.stat.toUpperCase()} ${entry.source === 'bonus' ? 'bonus' : 'total'} (${rollText(entry.roll)}${entry.amp.bonus ? ` + ${fmt(entry.amp.bonus)} (\u00edtems) = ${fmt(entry.amp.total)}` : ''}) = ${fmt(entry.damage)}`).join(' + ')} → ${fmt(result.total)}`,
+            `${fmt(entry.scaling * 100)}% ${entry.stat.toUpperCase()} ${entry.source === 'bonus' ? 'bonus' : 'total'} (${rollText(entry.roll)}${entry.amp.bonus ? ` + ${fmt(entry.amp.bonus)} (\u00edtems) = ${fmt(entry.amp.total)}` : ''}) = ${fmt(entry.damage)}`).join(' + ')}${result.flat ? `${result.contributions.length ? ' + ' : ''}${fmt(result.flat)} base plana` : ''} → ${fmt(result.total)}`,
           ...(critical && noCrit ? [`CRÍTICO sin daño extra (P «${noCrit}»: los críticos no hacen daño extra) → ${fmt(damageTotal)}`] : []),
           ...(critical && !noCrit ? [`CRÍTICO: ${fmt(result.total)} × DAÑO CRÍT ${fmt(mult)} = ${fmt(result.total * mult)}${damageTotal !== result.total * mult ? ` → ${fmt(damageTotal)} (redondeo ↑)` : ''}`] : []),
         );
@@ -810,7 +852,7 @@ export default function CombatAbilityUseSection({
         if (selfEffect) extra.activeEffects = { [effectKey]: effectDuration };
         if (spendPool && cost > 0) await persistSpend(spendPool.kind, nextCurrent, undefined, extra);
         else if (extra.cooldowns || extra.activeEffects) await onPlayerPatch(player.name, extra);
-        const actions = noAction ? undefined : spendAction('abilities');
+        const actions = noAction || reuseOn ? undefined : spendAction('abilities');
         if (nextPhases || actions) {
           await combatPatchRef.current({ ...(nextPhases ? { abilityPhases: nextPhases } : {}), ...(actions ? { actionsLeft: actions } : {}) });
         }
@@ -819,7 +861,7 @@ export default function CombatAbilityUseSection({
         if (cdDuration > 0) extra.cooldowns = { ...participant.cooldowns, [cooldownKey]: cdDuration };
         if (selfEffect) extra.activeEffects = { ...participant.activeEffects, [effectKey]: effectDuration };
         if (nextPhases) extra.abilityPhases = nextPhases;
-        const actions = noAction ? undefined : spendAction('abilities');
+        const actions = noAction || reuseOn ? undefined : spendAction('abilities');
         if (actions) extra.actionsLeft = actions;
         if (spendPool && cost > 0) await persistSpend(spendPool.kind, nextCurrent, extra);
         else if (Object.keys(extra).length > 0) await onCombatPatch(extra);
@@ -884,7 +926,7 @@ export default function CombatAbilityUseSection({
       }
       if (cdDuration > 0) abilityLog.push(`CD de la habilidad: ${cdDuration} t.`);
       let usedAbility = ability;
-      if (isolatedOn && usedAbility.mechanics?.isolated?.slowPct != null && usedAbility.effect?.length) {
+      if (isoOn && usedAbility.mechanics?.isolated?.slowPct != null && usedAbility.effect?.length) {
         const slow = usedAbility.mechanics.isolated.slowPct;
         usedAbility = { ...usedAbility, effect: usedAbility.effect.map((entry, index) => index === 0 ? { ...entry, values: [slow] } : entry) };
         abilityLog.push(`Objetivo aislado: ralentización ${slow}%`);
@@ -906,7 +948,9 @@ export default function CombatAbilityUseSection({
         abilityLog.push(`«${fx.name}»: el daño a ${targetIds.map(id => participants.find(entry => entry.id === id)?.name ?? id).join(', ')} se redirige a ${participant.name} ${fx.duration} t.`);
       }
       const allEnemies = enemyEffect && usedAbility.mechanics?.allEnemies === true;
-      const effectIds = allEnemies ? enemiesOf().map(entry => entry.id) : targetIds;
+      const effectIds = allEnemies
+        ? enemiesOf().filter(entry => !usedAbility.mechanics?.allEnemiesChampions || entry.kind === 'champion' || entry.kind === 'player').map(entry => entry.id)
+        : targetIds;
       if (effectDuration > 0) abilityLog.push(`Efecto «${(ability.effectName ?? '').trim() || row.name}» ${effectDuration} t. ${enemyEffect ? `a ${targets.filter(t => effectIds.includes(t.id)).map(t => t.name).join(', ') || 'nadie'}${allEnemies ? ' (todos los enemigos)' : ''}` : `en ${participant.name}`}`);
       abilityLog.push(...shieldUpNotes(targetIds));
       if (ability.appliesOnHit) abilityLog.push('Aplica efectos de impacto');
@@ -962,7 +1006,7 @@ export default function CombatAbilityUseSection({
           const who = participants.find(entry => entry.id === id);
           if (!who) continue;
           const hp = hpForDamage(ability.damage, who);
-          const extra = hp ? hpDamageAmount(ability.damage, row.rank, hp, adForHpDamage(ability.damage, ownerDamageStats())) : 0;
+          const extra = capHpNonChampion(ability.damage, who, hp ? hpDamageAmount(ability.damage, row.rank, hp, adForHpDamage(ability.damage, ownerDamageStats(), hitAdRoll)) : 0).amount;
           if (extra <= 0) continue;
           const origin = hpOrigin(ability.damage);
           abilityLog.push(`Daño de vida (${origin}): ${extra} a ${who.name}`);
@@ -1002,7 +1046,8 @@ export default function CombatAbilityUseSection({
       }
       // Mecánicas de la habilidad (cargas de uso, cargas por impacto gastadas, buff, estado de la pasiva): van con los bonus de las pasivas.
       if (recastOn) abilityLog.push('Recast: gratis (sin coste)');
-      let seed = reduceEmpoweredOnAbilityUse(await abilityMechanicsSeed(row, targetIds, abilityCritical, usedAbility, { selfInArea: inAreaOn }));
+      if (reuseOn) abilityLog.push(`Reuso por derribo: paga el coste${cost > 0 ? ` (${fmt(cost)})` : ''}, no gasta habilidad del turno`);
+      let seed = reduceEmpoweredOnAbilityUse(await abilityMechanicsSeed(row, targetIds, abilityCritical, usedAbility, { selfInArea: inAreaOn, recast: recastOn, reuse: reuseOn }));
       if (seed) seed.bonuses = await applyCcStackGrants(seed.bonuses, seed.log, seed.chips);
       if (kills.length && seed) {
         let nextBonuses = seed.bonuses;
@@ -1013,19 +1058,33 @@ export default function CombatAbilityUseSection({
           const takeIds = rec.champion ? championKillIds(kills) : [...new Set(kills)];
           if (!takeIds.length) continue;
           nextBonuses = grantAbilityRecast(nextBonuses, entry.name, rec, newBonusId, entry.name);
-          seed.log.push(`${entry.seal} «${entry.name}»: recast por ${rec.champion ? 'derribo de campeón' : 'eliminación/asistencia'} ×${rec.times}${rec.turns ? ` ${rec.turns} t.` : ' hasta usarlo'}${rec.max ? ` (máx. ${rec.max})` : ''}`);
-          seed.chips.push({ kind: 'buff', text: `Recast ${entry.name}`, title: rec.champion ? 'Al derribar campeón' : 'Al matar / asistir' });
+          seed.log.push(`${entry.seal} «${entry.name}»: ${rec.manaOnly ? 'reuso (paga maná, no gasta habilidad del turno)' : 'recast'} por ${rec.champion ? 'derribo de campeón' : 'eliminación/asistencia'} ×${rec.times}${rec.turns ? ` ${rec.turns} t.` : ' hasta usarlo'}${rec.max ? ` (máx. ${rec.max})` : ''}`);
+          seed.chips.push({ kind: 'buff', text: `${rec.manaOnly ? 'Reuso' : 'Recast'} ${entry.name}`, title: rec.champion ? 'Al derribar campeón' : 'Al matar / asistir' });
         }
         seed.bonuses = nextBonuses;
       }
-      const nextActions = actionsAfterFixedAttacks(seed?.bonuses ?? participant.bonuses, !noAction);
+      const nextActions = actionsAfterFixedAttacks(seed?.bonuses ?? participant.bonuses, !noAction && !reuseOn);
       if (nextActions) await combatPatchRef.current({ actionsLeft: nextActions });
       // Escudo / cura a un aliado: los objetivos son aliados, no cuentan como impactos.
       const hitIds = row.ability.mechanics?.castPool?.target === 'ally' ? [] : targetIds;
       if (hitIds.length) seed = await detonateMarks(hitIds, 'ability', row, seed, damageTotal > 0);
       if (mechanics?.centerEffect && hitIds.length) setCenterPicking({ row, candidates: hitIds });
+      if (!explosionPicking) flushExplosions();
+      // «Estado al acertar» (Estela del ocaso): estado en los alcanzados, sin bloquear la habilidad; opcionalmente solo campeones y monstruos grandes.
+      const hitStatus = mechanics?.hitStatus;
+      if (hitStatus && hitIds.length && onApplySourcedEffect) {
+        const statusIds = hitStatus.championsLargeMonstersOnly
+          ? hitIds.filter(id => { const who = participants.find(entry => entry.id === id); return !!who && isChampionOrLargeMonster(who); })
+          : hitIds;
+        if (statusIds.length) {
+          await onApplySourcedEffect(statusIds, { source: `ability:${row.name}`, name: hitStatus.name, duration: hitStatus.turns });
+          abilityLog.push(`«${hitStatus.name}» ${hitStatus.turns} t. → ${participants.filter(entry => statusIds.includes(entry.id)).map(entry => entry.name).join(', ')}`);
+        } else {
+          abilityLog.push(`«${hitStatus.name}»: ningún campeón ni monstruo grande alcanzado`);
+        }
+      }
       // Cargas de combate (Flujo de maná): solo si la habilidad ha hecho daño a algún objetivo (1 carga por uso).
-      const passive = noAction ? await seedOnly(seed) : await passivesFor('on-ability', hitIds, kills, ability.appliesOnHit === true, damageTotal > 0, seed, { ultimate: row.seal === 'R', dealtType: abilityDamageKind(usedAbility) });
+      const passive = noAction ? await seedOnly(seed) : await passivesFor('on-ability', hitIds, kills, ability.appliesOnHit === true, damageTotal > 0, seed, { ultimate: row.seal === 'R', dealtType: abilityDamageKind(usedAbility), hitAdRoll });
       setLastUse(current => (current ? withPassives({ ...current, log: abilityLog }, passive) : current));
       const targetNames = targets.filter(t => targetIds.includes(t.id)).map(t => t.name).join(', ');
       logCombat({
@@ -1084,7 +1143,7 @@ export default function CombatAbilityUseSection({
     return [...bonuses.filter(bonus => bonus.source !== source), marker];
   };
 
-  const applyStackThresholds = async (owner: { seal: string; name: string; rank: number; ability: Ability; key?: string; maxRank?: number; rankAdjustable?: boolean }, bonuses: CombatBonus[], log: string[], chips: ResultChip[], targetIds: string[] = []): Promise<CombatBonus[]> => {
+  const applyStackThresholds = async (owner: { seal: string; name: string; rank: number; ability: Ability; key?: string; maxRank?: number; rankAdjustable?: boolean }, bonuses: CombatBonus[], log: string[], chips: ResultChip[], targetIds: string[] = [], hitAdRoll?: HitAdRoll): Promise<CombatBonus[]> => {
     const stacks = owner.ability.mechanics?.stacks;
     if (!stacks || owner.rank < 1) return bonuses;
     const targetKey = stacks.countersPerTarget ? targetIds[0] : undefined;
@@ -1126,18 +1185,34 @@ export default function CombatAbilityUseSection({
           const who = participants.find(entry => entry.id === id);
           if (!who) continue;
           let dealt = 0;
-          if (hasDamageScaling(owner.ability.damage) && (owner.ability.damage?.ad?.length || owner.ability.damage?.ap?.length)) {
+          let scalingNote = '';
+          if (hasDamageScaling(owner.ability.damage) && (owner.ability.damage?.ad?.length || owner.ability.damage?.ap?.length || owner.ability.damage?.flat?.length)) {
             try {
-              dealt += rollAbilityDamageFor(participant, owner.ability.damage!, stats, owner.rank).total;
+              const dmg = owner.ability.damage!;
+              // onMaxAdFromHit: el % de AD sale de la tirada de AD del golpe que completa las cargas.
+              const adRatio = stacks.onMaxAdFromHit && hitAdRoll && dmg.ad?.length ? (rankValue(dmg.ad, owner.rank) ?? 0) : 0;
+              if (adRatio && hitAdRoll) {
+                const adPart = hitAdRoll.value * adRatio;
+                const rest = dmg.ap?.length || dmg.flat?.length ? rollAbilityDamageFor(participant, { ...dmg, ad: undefined }, stats, owner.rank).total : 0;
+                dealt += adPart + rest;
+                scalingNote = `${fmt(adRatio * 100)} % de la ${hitAdRoll.text} (${fmt(hitAdRoll.value)}) = ${fmt(adPart)}${rest ? ` + AP ${fmt(rest)}` : ''}`;
+              } else {
+                dealt += rollAbilityDamageFor(participant, dmg, stats, owner.rank).total;
+              }
             } catch (caught) {
               log.push(`${owner.seal} «${owner.name}»: daño al máximo a mano (${caught instanceof Error ? caught.message : 'no se pudo calcular'})`);
             }
           }
-          const hpPart = hpAmountFor(owner.ability.damage, owner.rank, who, stats);
+          // % de vida: tramo de AD con la tirada del golpe que completa las cargas (hitRoll) o tirada nueva; tope contra no campeones.
+          const hpBase = hpForDamage(owner.ability.damage, who);
+          const adRoll = hpBase ? adForHpDamageRoll(owner.ability.damage, stats, hitAdRoll) : { value: 0, text: '' };
+          const hpRaw = hpBase ? hpDamageAmount(owner.ability.damage, owner.rank, hpBase, adRoll.value) : 0;
+          const hpCap = capHpNonChampion(owner.ability.damage, who, hpRaw);
+          const hpPart = hpCap.amount;
           dealt += hpPart;
           if (dealt > 0 && onTargetDamage) {
             await applyToTargets(owner as AbilityRow, owner.ability, dealt, [id], [], log, { skipEffects: true, lifeSteal: false });
-            log.push(`${owner.seal} «${owner.name}»: al máximo ${fmt(dealt)}${owner.ability.damage?.type ? ` ${owner.ability.damage.type}` : ''} → ${who.name}${hpPart ? ` (incluye ${hpOrigin(owner.ability.damage)}${formatHpAdBonus(owner.ability.damage)})` : ''}`);
+            log.push(`${owner.seal} «${owner.name}»: al máximo ${fmt(dealt)}${owner.ability.damage?.type ? ` ${formatDamageType(owner.ability.damage.type)}` : ''} → ${who.name}${scalingNote ? ` [${scalingNote}]` : ''}${hpPart ? ` (${formatHpPctBreakdown(owner.ability.damage, owner.rank, adRoll.value, adRoll.text || 'tirada de AD')} de la ${hpOrigin(owner.ability.damage)} = ${fmt(hpRaw)}${hpCap.capped ? `; tope ${fmt(hpCap.amount)} contra no campeones, eran ${fmt(hpRaw)}` : ''})` : ''}`);
             chips.push({ kind: 'buff', text: `${owner.name} ${fmt(dealt)}`, title: who.name });
           }
         }
@@ -1175,8 +1250,9 @@ export default function CombatAbilityUseSection({
         if (!amount) continue;
         const source = `${abilitySelfStatSource(owner.name)}:${entry.stat}`;
         next = [...next.filter(bonus => bonus.source !== source), { id: newBonusId(), stat: entry.stat, amount, turns: entry.turns, source, label: owner.name.slice(0, 80) }];
-        log.push(`${owner.seal} «${owner.name}»: +${amount} ${entry.stat} ${entry.turns} t.`);
-        chips.push({ kind: 'buff', text: `+${amount} ${entry.stat}`, title: `${owner.name} ${entry.turns} t.` });
+        const statName = (STAT_BONUS_LABEL as Record<string, string>)[entry.stat] ?? entry.stat;
+        log.push(`${owner.seal} «${owner.name}»: +${amount} ${statName} ${entry.turns} t.`);
+        chips.push({ kind: 'buff', text: `+${amount} ${statName}`, title: `${owner.name} ${entry.turns} t.` });
       }
     }
     const selfHeal = hasHeal && heal ? computeAbilityHeal(owner, heal) : null;
@@ -1228,13 +1304,14 @@ export default function CombatAbilityUseSection({
     return kind === 'champion' || kind === 'player';
   });
 
-  const computeAbilityHeal = (owner: { rank: number }, heal: { flat?: number[]; flatByLevel?: boolean; ratios?: { stat: string; values: number[] }[]; selfRatios?: { stat: string; values: number[] }[] }): { amount: number; text: string } | null => {
+  const computeAbilityHeal = (owner: { rank: number }, heal: { flat?: number[]; flatByLevel?: boolean; lolScale?: boolean; ratios?: { stat: string; values: number[] }[]; selfRatios?: { stat: string; values: number[] }[] }): { amount: number; text: string } | null => {
     const context = participantContext(participant, level, extra);
     const stats = context ? context.ctx.stats as Record<string, unknown> & { bonus?: Record<string, unknown> } : undefined;
     const key: Record<string, string> = { armor: 'ac', bonusArmor: 'ac', mr: 'mr', bonusMr: 'mr', hp: 'hp', bonusHp: 'hp', mana: 'mana', bonusMana: 'mana', ad: 'ad', bonusAd: 'ad', ap: 'ap' };
     const statNum = (value: unknown): number => (typeof value === 'number' && Number.isFinite(value) ? value : 0);
     const statValue = (stat: string): number => {
       if (!stats) return 0;
+      if (stat === 'apLol' || stat === 'adLol') return context ? scalingStatValue(stat, context.ctx) : 0;
       if (stat === 'baseAd') return Math.max(0, statNum(stats.ad) - statNum(stats.bonus?.ad));
       if (stat === 'missingHp') return Math.max(0, context?.ctx.missingHp ?? 0);
       if (stat === 'hp' || stat === 'maxHp') return participantHp(participant)?.max ?? statNum(stats.hp);
@@ -1242,16 +1319,20 @@ export default function CombatAbilityUseSection({
       return statNum(stats[key[stat] ?? stat]);
     };
     const healRank = heal.flatByLevel ? Math.max(1, milestoneRank(level)) : owner.rank;
-    const flat = rankValue(heal.flat, healRank) ?? 0;
+    // lolScale: solo la parte fija va en números del LoL (÷10). Los % de AD / AP son siempre de la tirada de dados.
+    const flatLol = rankValue(heal.flat, healRank) ?? 0;
+    const flat = heal.lolScale ? flatLol / LOL_SCALE : flatLol;
     let raw = flat;
-    const parts: string[] = flat ? [`${fmt(flat)} base${heal.flatByLevel ? ` (tramo ${healRank})` : ''}`] : [];
+    const parts: string[] = flat ? [`${heal.lolScale ? `${fmt(flatLol)} ÷ ${LOL_SCALE} (LoL) = ${fmt(flat)}` : fmt(flat)} base${heal.flatByLevel ? ` (tramo ${healRank})` : ''}`] : [];
+    const amps = participantRollAmps(participant);
     for (const ratio of [...(heal.ratios ?? []), ...(heal.selfRatios ?? [])]) {
       const pct = rankValue(ratio.values, owner.rank) ?? (ratio.values[0] ?? 0);
       if (!pct) continue;
-      const base = statValue(ratio.stat);
+      const rolled = rollScalingStat(ratio.stat, stats, Math.random, amps);
+      const base = rolled ? rolled.value : statValue(ratio.stat);
       const add = (pct / 100) * base;
       raw += add;
-      parts.push(`${fmt(pct)}% ${ratio.stat} (${fmt(base)}) = ${fmt(add)}`);
+      parts.push(rolled ? `${fmt(pct)}% ${rolled.label} (${rolled.text}) = ${fmt(add)}` : `${fmt(pct)}% ${ratio.stat} (${fmt(base)}) = ${fmt(add)}`);
     }
     if (raw <= 0) return null;
     const done = context ? poolAmount(raw, context.ctx, true) : { amount: Math.round(raw), text: `${Math.round(raw)}` };
@@ -1274,7 +1355,7 @@ export default function CombatAbilityUseSection({
     }
   };
 
-  const passivesFor = async (trigger: 'on-hit' | 'on-ability', targetIds: string[], kills: string[] = [], abilityOnHit = false, damaged?: boolean, seed?: MechanicsSeed, opts?: { ultimate?: boolean; /** Tipo de da\u00f1o de la habilidad (\u00abAl infligir da\u00f1o con una habilidad\u00bb con tipo). */ dealtType?: 'physical' | 'magic' | 'true'; /** AA cr\u00edtico (\u00abSi es cr\u00edtico, reduce el CD\u00bb). */ critical?: boolean; /** Golpe fantasma: repeticiones extra de los efectos de impacto (cargas por impacto). */ phantomHits?: number }): Promise<PassiveResult> => {
+  const passivesFor = async (trigger: 'on-hit' | 'on-ability', targetIds: string[], kills: string[] = [], abilityOnHit = false, damaged?: boolean, seed?: MechanicsSeed, opts?: { ultimate?: boolean; /** Tipo de da\u00f1o de la habilidad (\u00abAl infligir da\u00f1o con una habilidad\u00bb con tipo). */ dealtType?: 'physical' | 'magic' | 'true'; /** AA cr\u00edtico (\u00abSi es cr\u00edtico, reduce el CD\u00bb). */ critical?: boolean; /** Golpe fantasma: repeticiones extra de los efectos de impacto (cargas por impacto). */ phantomHits?: number; /** Tirada de AD del golpe (AA o habilidad) para «% de vida por punto de la tirada del golpe». */ hitAdRoll?: HitAdRoll }): Promise<PassiveResult> => {
     const base = participantContext(participant, level, extra);
     const items = base?.items ?? [];
     const prev = participant.bonuses ?? [];
@@ -1289,7 +1370,8 @@ export default function CombatAbilityUseSection({
     if (targetIds.length > 0 && (trigger === 'on-hit' || trigger === 'on-ability' || abilityOnHit || damaged)) {
       for (const owner of stackGainOwners(rows, { trigger, abilityOnHit, damaged: damaged === true, usedName: seed?.usedName, usedRequires })) {
         const perTargetCounters = owner.ability.mechanics?.stacks?.countersPerTarget === true;
-        const times = ((!perTargetCounters && owner.ability.mechanics?.stacks?.perTarget) ? targetIds.length : 1) * (trigger === 'on-hit' ? 1 + Math.max(0, opts?.phantomHits ?? 0) : 1);
+        const fromUsed = trigger === 'on-ability' && !!seed?.usedName && !!owner.ability.mechanics?.stacks?.fromAbilities?.some(name => sameAbilityName(name, seed.usedName!));
+        const times = ((!perTargetCounters && owner.ability.mechanics?.stacks?.perTarget) ? targetIds.length : 1) * (trigger === 'on-hit' ? 1 + Math.max(0, opts?.phantomHits ?? 0) : 1) * (fromUsed ? Math.max(1, Math.floor(owner.ability.mechanics?.stacks?.fromAbilitiesStacks ?? 1)) : 1);
         const gainIds = perTargetCounters ? targetIds : [undefined];
         let stopped = false;
         for (const gainId of gainIds) {
@@ -1304,10 +1386,41 @@ export default function CombatAbilityUseSection({
             changed = true;
             const who = gainId ? participants.find(entry => entry.id === gainId) : undefined;
             chips.push({ kind: 'buff', text: `${owner.name} ${gained.after}/${gained.max}`, title: `Cargas por efecto de impacto (duran ${gained.turns} t.)${who ? ` · ${who.name}` : ''}` });
-            log.push(`${owner.seal} «${owner.name}»: efecto de impacto${who ? ` a ${who.name}` : ''} → carga ${gained.before} → ${gained.after}/${gained.max} (dura ${gained.turns} t., se refresca)${owner.ability.mechanics?.stacks?.required && gained.after >= owner.ability.mechanics.stacks.required ? ' · ya se puede activar' : ''}`);
-            if (gained.after >= gained.max) bonuses = await applyStackThresholds(owner, bonuses, log, chips, gainId ? [gainId] : targetIds);
+            log.push(`${owner.seal} «${owner.name}»: efecto de impacto${who ? ` a ${who.name}` : ''} → carga ${gained.after}/${gained.max} (${gained.turns} t.)${owner.ability.mechanics?.stacks?.required && gained.after >= owner.ability.mechanics.stacks.required ? ' · ya se puede activar' : ''}`);
+            if (gained.after >= gained.max) bonuses = await applyStackThresholds(owner, bonuses, log, chips, gainId ? [gainId] : targetIds, opts?.hitAdRoll);
           }
         }
+      }
+    }
+    // Marca con nombre al golpear (Desafío): AA y/o habilidades concretas; exclusiva = un solo objetivo a la vez.
+    if (targetIds.length > 0 && onApplySourcedEffect) {
+      for (const owner of rows) {
+        const mark = owner.ability.mechanics?.markOnHit;
+        if (!mark || owner.rank < 1) continue;
+        const used = seed?.usedName;
+        const inList = (list?: string[]) => !!used && !!list?.some(name => sameAbilityName(name, used));
+        const learned = !!mark.whenLearned && rows.some(entry => sameAbilityName(entry.name, mark.whenLearned!.ability) && entry.rank >= 1);
+        const fires = trigger === 'on-hit'
+          ? (mark.onAa === true || (learned && mark.whenLearned?.onAa === true))
+          : (inList(mark.fromAbilities) || (learned && inList(mark.whenLearned?.fromAbilities)));
+        if (!fires) continue;
+        const hitIds = targetIds.filter(id => id !== participant.id);
+        if (!hitIds.length) continue;
+        const markIds = mark.exclusive ? [hitIds[0]] : hitIds;
+        const source = `mark:${participant.id}:${mark.name}`.slice(0, 120);
+        const prev: Record<string, CombatEffect | null> = {};
+        for (const entry of participants) {
+          const had = (entry.effects ?? []).find(effect => effect.source === source) ?? null;
+          if (had || markIds.includes(entry.id)) prev[entry.id] = had;
+        }
+        const cleared = mark.exclusive ? Object.keys(prev).filter(id => !markIds.includes(id) && prev[id]) : [];
+        if (cleared.length) await onApplySourcedEffect(cleared, { source, name: mark.name, duration: 1, restore: Object.fromEntries(cleared.map(id => [id, null])) });
+        await onApplySourcedEffect(markIds, { source, name: mark.name, duration: mark.turns });
+        undos.unshift(async () => { await onApplySourcedEffect(Object.keys(prev), { source, name: mark.name, duration: 1, restore: prev }); });
+        const names = (ids: string[]) => ids.map(id => participants.find(entry => entry.id === id)?.name ?? id).join(', ');
+        log.push(`${owner.seal} «${owner.name}»: marca «${mark.name}» ${mark.turns} t. → ${names(markIds)}${cleared.length ? ` (se le quita a ${names(cleared)}: solo un objetivo a la vez)` : ''}`);
+        chips.push({ kind: 'buff', text: `«${mark.name}»`, title: names(markIds) });
+        changed = true;
       }
     }
     // Recarga por campeón alcanzado (Plumas feéricas): AA o habilidad que alcanza campeones.
@@ -1628,6 +1741,7 @@ export default function CombatAbilityUseSection({
       chips: [...chips, ...(passive.chips ?? [])],
       log: [...log, ...(passive.log ?? [])],
       undo: undos.length ? async () => { for (const undo of [...undos].reverse()) await undo(); } : undefined,
+      bonuses: passive.bonuses ?? bonuses,
     };
   };
   /** Suma la nota de las pasivas y encadena su Deshacer antes que el resto. */
@@ -1646,7 +1760,7 @@ export default function CombatAbilityUseSection({
       await onBonusesSave(seed.bonuses);
       undos.unshift(() => onBonusesSave(prev));
     }
-    return { note: '', chips: seed?.chips ?? [], log: seed?.log ?? [], undo: undos.length ? async () => { for (const undo of [...undos].reverse()) await undo(); } : undefined };
+    return { note: '', chips: seed?.chips ?? [], log: seed?.log ?? [], undo: undos.length ? async () => { for (const undo of [...undos].reverse()) await undo(); } : undefined, bonuses: seed?.bonuses ?? prev };
   };
 
   const withPassives = (use: LastUse, passive: PassiveResult): LastUse => {
@@ -1706,11 +1820,11 @@ export default function CombatAbilityUseSection({
     // Sus stats con los bonus del combate (debuffs como Carve incluidos): las reducciones van antes que la penetración.
     const ctx = participantContext(target, level);
     const resist = statNum(kind === 'physical' ? ctx?.ctx.stats.ac : ctx?.ctx.stats.mr);
-    return [effectiveResistLine(kind, target.name, resist, stats), ...hitRollLines(kind, target.name, resist, stats, packTacticsHitBonus(participant.bonuses))];
+    return [defenseLine(kind, target.name, resist, stats, packTacticsHitBonus(participant.bonuses))];
   }).flat().filter(Boolean);
-  const hpLine = (damage: { name: string; before: number; after: number; absorbed: number } | null): string[] =>
+  const hpLine = (damage: { name: string; before: number; after: number; absorbed: number; sent?: number; taken?: number } | null): string[] =>
     damage && damage.name && !damage.name.includes(', ')
-      ? [`Vida de ${damage.name}: ${fmt(damage.before)} → ${fmt(damage.after)}${damage.absorbed ? ` (${fmt(damage.absorbed)} absorbido por escudo / vida temporal)` : ''}${damage.before > 0 && damage.after <= 0 ? ' · ¡derrotado!' : ''}`]
+      ? [`${damage.name}: vida ${fmt(damage.before)} → ${fmt(damage.after)}${damage.absorbed ? ` (${fmt(damage.absorbed)} a escudo / vida temporal)` : ''}${typeof damage.sent === 'number' && typeof damage.taken === 'number' && damage.taken !== damage.sent ? ` · recibe ${fmt(damage.taken)} de ${fmt(damage.sent)} (sus reducciones / amplificaciones: líneas aparte)` : ''}${damage.before > 0 && damage.after <= 0 ? ' · ¡derrotado!' : ''}`]
       : [];
 
   // ---------- Mecánicas de habilidad (cargas, cargas por impacto, buff, estado de la pasiva) ----------
@@ -1833,13 +1947,23 @@ export default function CombatAbilityUseSection({
   };
 
   /** Al usar una habilidad: gasta su carga de uso / las cargas por impacto, pone su buff y aplica el estado de la pasiva. */
-  const abilityMechanicsSeed = async (row: AbilityRow, targetIds: string[], critical = false, phased?: Ability, flags?: { selfInArea?: boolean }): Promise<MechanicsSeed | undefined> => {
+  const abilityMechanicsSeed = async (row: AbilityRow, targetIds: string[], critical = false, phased?: Ability, flags?: { selfInArea?: boolean; recast?: boolean; reuse?: boolean }): Promise<MechanicsSeed | undefined> => {
     const mechanics = (phased ?? row.ability).mechanics;
     const need = stacksRequirement((phased ?? row.ability).mechanics, row.name);
     if (!mechanics && !need) return { bonuses: participant.bonuses ?? [], log: [], chips: [], undos: [], usedName: row.name };
     const seed: MechanicsSeed = { bonuses: participant.bonuses ?? [], log: [], chips: [], undos: [], usedName: row.name };
     if (need) seed.usedRequires = { name: need.name };
     const label = `${row.seal} «${row.name}»`;
+    // Gasta el marcador del reuso por derribo, o del recast por derribo si la habilidad no tiene recast propio (antes no se gastaba).
+    const spendMarker = (source: string, marker: CombatBonus | undefined, what: string) => {
+      if (!marker) return;
+      const leftAfter = marker.amount - 1;
+      seed.bonuses = seed.bonuses.filter(bonus => bonus.source !== source);
+      if (leftAfter > 0) seed.bonuses = [...seed.bonuses, { ...marker, amount: leftAfter }];
+      seed.log.push(`${label}: ${what} usado${leftAfter > 0 ? ` (quedan ${leftAfter})` : ' (ya no quedan)'}`);
+    };
+    if (flags?.reuse) spendMarker(abilityReuseSource(row.name), abilityReuse(seed.bonuses, row.name), 'reuso por derribo (pagó el coste, sin gastar habilidad del turno)');
+    if (flags?.recast && !mechanics?.recast) spendMarker(abilityRecastSource(row.name), abilityRecast(seed.bonuses, row.name), 'recast por derribo');
     if (mechanics?.charges) {
       const spent = spendAbilityCharge(seed.bonuses, row.ability, row.name, row.rank, newBonusId);
       if (spent) {
@@ -1935,7 +2059,10 @@ export default function CombatAbilityUseSection({
     if (mechanics.appliesPassive && targetIds.length > 0) await passiveStatusSeed(targetIds, label, seed, critical);
     if (mechanics.recast) {
       const source = abilityRecastSource(row.name);
-      const marker = abilityRecast(seed.bonuses, row.name);
+      const rawMarker = abilityRecast(seed.bonuses, row.name);
+      // «Solo mientras dure su efecto»: si su efecto ya no está en nadie, el marcador viejo no vale (este uso es uno nuevo).
+      const marker = rawMarker && (!mechanics.recast.whileEffect || recastLive(row)) ? rawMarker : undefined;
+      if (rawMarker && !marker) seed.bonuses = seed.bonuses.filter(bonus => bonus.source !== source);
       if (marker) {
         const leftAfter = marker.amount - 1;
         seed.bonuses = seed.bonuses.filter(bonus => bonus.source !== source);
@@ -1949,6 +2076,7 @@ export default function CombatAbilityUseSection({
       }
     }
     if (mechanics.castPool) await castPoolSeed(row, targetIds, seed, mechanics.castPool, flags?.selfInArea !== false);
+    if (mechanics.allyAura) await allyAuraSeed(row, seed, mechanics.allyAura);
     const statusList = [...(mechanics.selfStatus ? [mechanics.selfStatus] : []), ...(mechanics.selfStatuses ?? [])];
     let clearedSelfStats = false;
     if (statusList.length) {
@@ -1986,7 +2114,7 @@ export default function CombatAbilityUseSection({
       seed.log.push(`${label}: «${status.name}»${status.value ? ` ${status.value}` : ''} en ${participant.name}${untilEnd ? ' hasta la muerte o desactivar' : ` ${statusTurns} t.`}${status.durationByStacks ? ` (${durationStacks} cargas de «${status.durationByStacks.from}»)` : ''}`);
       const context = participantContext(participant, level, extra);
       const statEntries = [
-        ...(status.stat ? [{ stat: status.stat, amount: status.amount, pct: status.pct, amountValues: status.amountValues, pctValues: status.pctValues }] : []),
+        ...(status.stat ? [{ stat: status.stat, amount: status.amount, pct: status.pct, amountValues: status.amountValues, pctValues: status.pctValues, lol: status.lol }] : []),
         ...(status.stats ?? []),
       ];
       const selfPrefix = abilitySelfStatSource(row.name);
@@ -2016,8 +2144,9 @@ export default function CombatAbilityUseSection({
         const amount = Math.round(raw);
         if (!amount) continue;
         const statSource = entry.stat === status.stat ? selfPrefix : `${selfPrefix}:${entry.stat}`.slice(0, 80);
-        seed.bonuses = [...seed.bonuses, { id: newBonusId(), stat: entry.stat as CombatBonus['stat'], amount, ...(untilEnd ? {} : { turns: statusTurns }), source: statSource, label: status.name.slice(0, 80) }];
-        seed.log.push(`${label}: ${entry.stat} ${amount > 0 ? '+' : ''}${amount} (${parts.join(' + ') || amount})${untilEnd ? ' hasta desactivar' : ` ${statusTurns} t.`}`);
+        const lolStat = entry.lol === true && (entry.stat === 'ad' || entry.stat === 'ap');
+        seed.bonuses = [...seed.bonuses, { id: newBonusId(), stat: entry.stat as CombatBonus['stat'], amount, ...(untilEnd ? {} : { turns: statusTurns }), source: statSource, label: status.name.slice(0, 80), ...(lolStat ? { lol: true } : {}) }];
+        seed.log.push(`${label}: ${entry.stat} ${amount > 0 ? '+' : ''}${amount}${lolStat ? ' del LoL (se suma al total del LoL y pasa a dados)' : ''} (${parts.join(' + ') || amount})${untilEnd ? ' hasta desactivar' : ` ${statusTurns} t.`}`);
         seed.chips.push({ kind: 'buff', text: `${entry.stat} ${amount > 0 ? '+' : ''}${amount}`, title: `${parts.join(' + ')}${untilEnd ? ' · hasta desactivar' : ` · ${statusTurns} t.`}` });
       }
       const reduction = status.damageReductionValues?.length ? (rankValue(status.damageReductionValues, row.rank) ?? 0) : 0;
@@ -2191,6 +2320,37 @@ export default function CombatAbilityUseSection({
    * Escudo / curación al usarla (Égida dorada): Σ % del rango × stat [+ % por campeón enemigo alcanzado] × poder de
    * curación y escudos (redondeo al aplicar). El escudo lleva un marcador con sus turnos (al caducar se quita lo que quede).
    */
+  /** Aura al usarla: bonus de stat al portador y a los campeones aliados elegidos (misma fuente = no se acumula; Deshacer). */
+  const allyAuraSeed = async (row: AbilityRow, seed: MechanicsSeed, aura: NonNullable<NonNullable<Ability['mechanics']>['allyAura']>): Promise<void> => {
+    const label = `${row.seal} \u00ab${row.name}\u00bb`;
+    const stats = aura.stats.map(entry => ({ stat: entry.stat, amount: rankValue(entry.values, row.rank) ?? 0 })).filter(entry => entry.amount);
+    if (!stats.length || aura.turns < 1) return;
+    const allies = participants.filter(entry => entry.id !== participant.id && !entry.defeated && (entry.kind === 'champion' || entry.kind === 'player') && !enemiesOf().some(foe => foe.id === entry.id));
+    const selfToo = aura.selfToo !== false;
+    const candidates = selfToo ? [participant, ...allies] : allies;
+    const picked = candidates.length
+      ? await askTargets(`${label}: \u00bfqui\u00e9n est\u00e1${aura.range ? ` a \u2264 ${aura.range} casillas` : ''} de \u00ab${aura.name}\u00bb?${selfToo ? ` (${participant.name} tambi\u00e9n, si est\u00e1 cerca)` : ''}`, selfToo ? participant.id : '', undefined, candidates, 'Aplicar')
+      : [];
+    const recipients = [...new Set(picked)].filter(id => candidates.some(entry => entry.id === id));
+    if (selfToo && !recipients.includes(participant.id)) seed.log.push(`${label}: ${participant.name} fuera del alcance de \u00ab${aura.name}\u00bb (no la recibe)`);
+    if (!recipients.length) { seed.log.push(`${label}: \u00ab${aura.name}\u00bb sin nadie en el aura`); return; }
+    const source = `aura:${row.name}@${participant.id}`.slice(0, 80);
+    const make = (): CombatBonus[] => stats.map(entry => ({ id: newBonusId(), stat: entry.stat, amount: entry.amount, turns: aura.turns, source, label: aura.name.slice(0, 80) }));
+    const names: string[] = [];
+    for (const id of recipients) {
+      const who = participants.find(entry => entry.id === id) ?? (id === participant.id ? participant : undefined);
+      if (!who) continue;
+      if (id === participant.id) seed.bonuses = [...seed.bonuses.filter(bonus => bonus.source !== source), ...make()];
+      else if (onTargetBonuses) {
+        const undo = await onTargetBonuses(id, current => [...current.filter(bonus => bonus.source !== source), ...make()]);
+        if (undo) seed.undos.push(undo);
+      } else continue;
+      names.push(who.name);
+    }
+    const what = stats.map(entry => `+${fmt(entry.amount)} ${(STAT_BONUS_LABEL as Record<string, string>)[entry.stat] ?? entry.stat}`).join(', ');
+    seed.log.push(`${label}: \u00ab${aura.name}\u00bb ${aura.turns} t. \u2192 ${what} a ${names.join(', ')} (no se acumula: otra igual la renueva)`);
+    seed.chips.push({ kind: 'buff', text: `${aura.name} ${aura.turns}t`, title: `${what} \u2192 ${names.join(', ')}` });
+  };
   const castPoolSeed = async (row: AbilityRow, targetIds: string[], seed: MechanicsSeed, pool = row.ability.mechanics?.castPool, inArea = true): Promise<void> => {
     if (!pool) return;
     const label = `${row.seal} «${row.name}»`;
@@ -2222,19 +2382,22 @@ export default function CombatAbilityUseSection({
     const flat = rankValue(pool.flat, flatRank) ?? 0;
     let raw = flat;
     const parts: string[] = flat ? [`${fmt(flat)} base${pool.flatByLevel ? ` (tramo ${flatRank})` : ''}`] : [];
+    const poolAmps = participantRollAmps(participant);
     for (const ratio of pool.ratios) {
       const pct = rankValue(ratio.values, row.rank) ?? 0;
-      const base = statValue(ratio.stat);
+      const rolled = pct ? rollScalingStat(ratio.stat, stats, Math.random, poolAmps) : null;
+      const base = rolled ? rolled.value : statValue(ratio.stat);
       const add = (pct / 100) * base;
       raw += add;
-      parts.push(`${fmt(pct)}% ${statName[ratio.stat] ?? ratio.stat} (${fmt(base)}) = ${fmt(add)}`);
+      parts.push(`${fmt(pct)}% ${rolled ? `${rolled.label} (${rolled.text})` : `${statName[ratio.stat] ?? ratio.stat} (${fmt(base)})`} = ${fmt(add)}`);
     }
     if (pool.perChampionHit) {
       const champions = targetIds.filter(id => { const kind = participants.find(entry => entry.id === id)?.kind; return kind === 'champion' || kind === 'player'; }).length;
-      const base = statValue(pool.perChampionHit.stat);
+      const rolled = champions ? rollScalingStat(pool.perChampionHit.stat, stats, Math.random, poolAmps) : null;
+      const base = rolled ? rolled.value : statValue(pool.perChampionHit.stat);
       const add = (pool.perChampionHit.pct / 100) * base * champions;
       raw += add;
-      parts.push(`${fmt(pool.perChampionHit.pct)}% ${statName[pool.perChampionHit.stat] ?? pool.perChampionHit.stat} (${fmt(base)}) × ${champions} campeón/es alcanzado/s = ${fmt(add)}`);
+      parts.push(`${fmt(pool.perChampionHit.pct)}% ${rolled ? `${rolled.label} (${rolled.text})` : `${statName[pool.perChampionHit.stat] ?? pool.perChampionHit.stat} (${fmt(base)})`} × ${champions} campeón/es alcanzado/s = ${fmt(add)}`);
     }
     const final = poolAmount(raw, context.ctx);
     const formula = `${parts.join(' + ') || '0'} → ${final.text}`;
@@ -2324,7 +2487,16 @@ export default function CombatAbilityUseSection({
   };
 
   /** Efecto propio que sigue activo (sin CD: mientras dure no se puede volver a usar). */
+  /** Recast disponible: su marcador y, si es «solo mientras dure su efecto», que su efecto siga en alguien. */
+  const recastLive = (row: AbilityRow): CombatBonus | undefined => {
+    const marker = abilityRecast(participant.bonuses, row.name);
+    if (!marker) return undefined;
+    if (!row.ability.mechanics?.recast?.whileEffect) return marker;
+    const source = `ability:${row.name}`;
+    return participants.some(entry => (entry.effects ?? []).some(effect => effect.source === source && effect.duration > 0)) ? marker : undefined;
+  };
   const activeEffectOf = (row: AbilityRow): string | undefined => {
+    if (row.ability.mechanics?.noEffectLock) return undefined;
     const self = player
       ? readActiveEffect(player.activeEffects, abilityActiveEffectKey(row.name))
       : readActiveEffect(participant.activeEffects, abilityActiveEffectKey(row.name));
@@ -2439,7 +2611,7 @@ export default function CombatAbilityUseSection({
           headline = `${row.seal} «${row.name}»: detonar · ${fmt(damageTotal)}${ability.damage?.type ? ` ${ability.damage.type}` : ''}`;
           abilityLog.push(
             `Daño${ability.damage?.type ? ` ${ability.damage.type}` : ''} (rango ${row.rank}) = ${result.contributions.map(entry =>
-              `${fmt(entry.scaling * 100)}% ${entry.stat.toUpperCase()} ${entry.source === 'bonus' ? 'bonus' : 'total'} (${rollText(entry.roll)}${entry.amp.bonus ? ` + ${fmt(entry.amp.bonus)} (\u00edtems) = ${fmt(entry.amp.total)}` : ''}) = ${fmt(entry.damage)}`).join(' + ')} → ${fmt(result.total)}`,
+              `${fmt(entry.scaling * 100)}% ${entry.stat.toUpperCase()} ${entry.source === 'bonus' ? 'bonus' : 'total'} (${rollText(entry.roll)}${entry.amp.bonus ? ` + ${fmt(entry.amp.bonus)} (\u00edtems) = ${fmt(entry.amp.total)}` : ''}) = ${fmt(entry.damage)}`).join(' + ')}${result.flat ? `${result.contributions.length ? ' + ' : ''}${fmt(result.flat)} base plana` : ''} → ${fmt(result.total)}`,
           );
         }
       }
@@ -2447,15 +2619,20 @@ export default function CombatAbilityUseSection({
       const eruptName = mechanics?.trap?.eruptEffectName ?? mechanics?.trap?.eruptEffect?.[0]?.name;
       const eruptDurations = mechanics?.trap?.eruptEffect?.[0]?.duration;
       const eruptDuration = (eruptDurations?.length ? (rankValue(eruptDurations, row.rank) ?? eruptDurations[0]) : undefined) ?? mechanics?.trap?.eruptEffectDuration;
+      const extraEffects = (mechanics?.trap?.eruptEffect ?? []).slice(1).map(entry => ({
+        name: entry.name,
+        duration: (entry.duration?.length ? (rankValue(entry.duration, row.rank) ?? entry.duration[0]) : eruptDuration) ?? 0,
+        value: entry.values?.length ? (rankValue(entry.values, row.rank) ?? undefined) : undefined,
+      }));
       if (targetIds.length) {
-        kills = await applyToTargets(row, ability, damageTotal, targetIds, targetIds, abilityLog, eruptName || eruptDuration ? { effectName: eruptName, effectDuration: eruptDuration } : undefined);
+        kills = await applyToTargets(row, ability, damageTotal, targetIds, targetIds, abilityLog, eruptName || eruptDuration ? { effectName: eruptName, effectDuration: eruptDuration, extraEffects } : undefined);
       }
       if (ability.damage?.hp && targetIds.length) {
         for (const id of targetIds) {
           const who = participants.find(entry => entry.id === id);
           if (!who) continue;
           const hp = hpForDamage(ability.damage, who);
-          const extra = hp ? hpDamageAmount(ability.damage, row.rank, hp, adForHpDamage(ability.damage, ownerDamageStats())) : 0;
+          const extra = capHpNonChampion(ability.damage, who, hp ? hpDamageAmount(ability.damage, row.rank, hp, adForHpDamage(ability.damage, ownerDamageStats())) : 0).amount;
           if (extra <= 0) continue;
           abilityLog.push(`Daño de vida (${hpOrigin(ability.damage)}): ${extra} a ${who.name}`);
           const more = await applyToTargets(row, ability, extra, [id], [], abilityLog, { skipEffects: true });
@@ -2572,15 +2749,59 @@ export default function CombatAbilityUseSection({
     }
   };
 
+  /** Pasiva condicional: ¿está activa? (bonus cond:<habilidad>). */
+  const conditionalOn = (row: AbilityRow): boolean => {
+    const prefix = abilityConditionalSource(row.name);
+    return (participant.bonuses ?? []).some(bonus => bonus.source === prefix || (bonus.source ?? '').startsWith(`${prefix}:`));
+  };
+  /** Pasiva condicional: activa (bonus de stat por rango, sin turnos: hasta quitarla) o quita. Con Deshacer. */
+  const toggleConditional = async (row: AbilityRow) => {
+    const cond = row.ability.mechanics?.conditionalStats;
+    if (!cond || !onBonusesSave || busy || row.rank < 1) return;
+    const prefix = abilityConditionalSource(row.name);
+    const prev = participant.bonuses ?? [];
+    const on = conditionalOn(row);
+    const lines: string[] = [];
+    const chips: ResultChip[] = [];
+    let next = prev.filter(bonus => bonus.source !== prefix && !(bonus.source ?? '').startsWith(`${prefix}:`));
+    if (on) {
+      lines.push(`${row.seal} «${row.name}»: «${cond.label}» ya no se cumple → se quitan sus bonus`);
+    } else {
+      const context = participantContext(participant, level, extra);
+      for (const entry of cond.stats) {
+        const value = rankValue(entry.values, row.rank) ?? 0;
+        const current = context ? Number((context.ctx.stats as unknown as Record<string, unknown>)[entry.stat] ?? 0) || 0 : 0;
+        const amount = Math.round(entry.pct ? (value / 100) * current : value);
+        if (!amount) {
+          lines.push(`${row.seal} «${row.name}»: ${entry.stat} +0 (${entry.pct ? `${fmt(value)}% de ${fmt(current)}` : fmt(value)})`);
+          continue;
+        }
+        next = [...next, { id: newBonusId(), stat: entry.stat as CombatBonus['stat'], amount, source: `${prefix}:${entry.stat}`.slice(0, 80), label: `${row.name}: ${cond.label}`.slice(0, 80) }];
+        lines.push(`${row.seal} «${row.name}»: «${cond.label}» → ${entry.stat} ${amount > 0 ? '+' : ''}${amount}${entry.pct ? ` (${fmt(value)}% de ${fmt(current)})` : ''} hasta quitarlo`);
+        chips.push({ kind: 'buff', text: `${entry.stat} ${amount > 0 ? '+' : ''}${amount}`, title: cond.label });
+      }
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      await onBonusesSave(next);
+      setLastUse({ headline: `${row.seal} «${row.name}»: ${on ? `quitada «${cond.label}»` : cond.label}`, log: lines, ...(chips.length ? { chips } : {}), undo: () => { void onBonusesSave(prev); setLastUse(null); } });
+      logCombat({ title: `${row.seal} «${row.name}»: ${on ? 'quita' : 'activa'} «${cond.label}»`, lines, actor: participant.name });
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : 'No se pudo cambiar la pasiva condicional');
+    } finally {
+      setBusy(false);
+    }
+  };
+
   /** ¿Algún buff activo hace que los AA apliquen el estado de la pasiva? */
   const aaAppliesPassive = (): boolean =>
     rows.some(owner => owner.rank >= 1 && owner.ability.mechanics?.buff?.aaAppliesPassive === true && !!abilityBuff(participant.bonuses, owner.name));
 
   /** AA físico: % AD del buff activo y daño extra de la pasiva por prob. de crítico. */
-  const basicAttackMods = (type: 'AD' | 'AP', total: number, stats: Record<string, unknown>): { total: number; log: string[]; chips: ResultChip[] } => {
+  const basicAttackMods = (total: number, stats: Record<string, unknown>): { total: number; log: string[]; chips: ResultChip[] } => {
     const log: string[] = [];
     const chips: ResultChip[] = [];
-    if (type !== 'AD') return { total, log, chips };
     let next = total;
     for (const owner of rows) {
       const buff = owner.ability.mechanics?.buff;
@@ -2614,21 +2835,53 @@ export default function CombatAbilityUseSection({
     return { total: next, log, chips };
   };
 
-  /** Ataque básico: daño = AD (o AP) TOTAL de la ficha, tirando sus dados si los tiene; gasta un ataque y daña al objetivo. */
-  const basicAttack = async (type: 'AD' | 'AP', target: CombatParticipant | null) => {
+  /** Ataque básico: siempre daño físico = AD TOTAL de la ficha, tirando sus dados si los tiene; gasta un ataque y daña al objetivo. */
+  /** AA potenciado listo con «% del daño del AA» (Espadas oscuras): quién lo da y con qué %. */
+  const empoweredAaDamageFor = (attackLevel: number): { owner: AbilityRow; pct: number; critPct?: number } | null => {
+    for (const owner of rows) {
+      const emp = owner.ability.mechanics?.empoweredAa;
+      if (!emp?.aaDamagePct?.length || owner.rank < 1) continue;
+      if (!empoweredAaState(participant.bonuses, owner.name).ready) continue;
+      const selfHp = participantHp(participant);
+      if (emp.skipAboveHpPct && selfHp?.max && selfHp.current / selfHp.max > emp.skipAboveHpPct / 100) continue;
+      const tier = emp.byLevel ? milestoneRank(attackLevel) : owner.rank;
+      const pct = rankValue(emp.aaDamagePct, tier) ?? 0;
+      if (pct > 0) return { owner, pct, ...(emp.critPct ? { critPct: emp.critPct } : {}) };
+    }
+    return null;
+  };
+  /** Campeón / player o monstruo grande / épico (marcado en su ficha de NPC). */
+  const isChampionOrLargeMonster = (entry: CombatParticipant): boolean => {
+    if (entry.kind === 'champion' || entry.kind === 'player') return true;
+    const sheet = participantNpc(entry);
+    return !!sheet && (sheet.largeMonster === true || sheet.epicMonster === true);
+  };
+  /** Campeón / player o monstruo (NPC «Monstruo», grande o épico); no súbditos ni NPC normales. */
+  const isChampionOrMonster = (entry: CombatParticipant): boolean => {
+    if (entry.kind === 'champion' || entry.kind === 'player') return true;
+    const sheet = participantNpc(entry);
+    return !!sheet && (sheet.kind === 'monstruo' || sheet.largeMonster === true || sheet.epicMonster === true);
+  };
+
+  const basicAttack = async (target: CombatParticipant | null) => {
     pendingCcGrants.length = 0;
-    const stored = player ? basicAttackEntries(player.basicAttack).find(entry => (entry.type === 'AP' ? 'AP' : 'AD') === type)?.scaling : undefined;
     const attackLevel = player ? level : champion ? championDamageContext(champion, extra).level : level;
-    const pct = basicAttackPct(type, attackLevel, stored);
-    setAttackPick(null);
+    setAttackPick(false);
     if (!isAdmin || saving || busy) return;
+    // Objetivo derrotado / a 0 de vida: no se ataca (ni cargas, ni marcas, ni efectos de impacto).
+    if (target && (target.defeated || (participantHp(target)?.current ?? 1) <= 0)) {
+      const why = `${target.name} está ${target.defeated ? 'derrotado' : 'a 0 de vida'}: no se aplica el AA ni sus efectos`;
+      setError(why);
+      logCombat({ title: `${participant.name} · «AA» → ${target.name}`, actor: participant.name, lines: [why] });
+      return;
+    }
     const actBlock = cannotAct(participant);
     if (actBlock) { setError(actBlock); return; }
     const stats = player
       ? playerTotalLine(player.sheet, player.equipamiento, level, extra)
       : champion ? championDamageContext(champion, extra).stats : npc ? { ad: 0, ap: 0, ...(npc.stats ?? {}) } : null;
     if (!stats) return;
-    const source = (type === 'AP' ? stats.ap : stats.ad) ?? 0;
+    const source = stats.ad ?? 0;
     const critOn = crit;
     setCrit(false);
     const critChips: ResultChip[] = [];
@@ -2637,14 +2890,19 @@ export default function CombatAbilityUseSection({
     let headline: string;
     let detail: string | undefined;
     let total: number;
+    let empSplash = 0;
+    let empAaLine = '';
     const mainLog: string[] = [];
+    let aaRollLineAt = -1;
+    let aaHitRoll: HitAdRoll | undefined;
+    let aaCritMult = 1;
     try {
       const roll = rollDamageStat(source);
-      // AP: % del AP total por tramo de nivel, redondeando hacia arriba. AD: el AD total.
-      const aaAmp = ampRoll(type === 'AP' ? 'ap' : 'ad', roll.total, participantRollAmps(participant));
+      const aaAmp = ampRoll('ad', roll.total, participantRollAmps(participant));
       const rolledTotal = aaAmp.total;
-      total = pct === 1 ? rolledTotal : Math.ceil(rolledTotal * pct);
-      const aaMods = basicAttackMods(type, total, stats as Record<string, unknown>);
+      aaHitRoll = { value: rolledTotal, text: 'tirada de AD del AA' };
+      total = rolledTotal;
+      const aaMods = basicAttackMods(total, stats as Record<string, unknown>);
       total = aaMods.total;
       const form = formidableAaBonus(rows.map(row => row.ability), participantHp(participant)?.max ?? 0);
       if (form) {
@@ -2652,31 +2910,40 @@ export default function CombatAbilityUseSection({
         mainLog.push(`Formidable: +${form.amount} (${String(form.hpPct).replace('.', ',')}% vida máx.)`);
         critChips.push({ kind: 'buff', text: `Formidable +${form.amount}`, title: `${String(form.hpPct).replace('.', ',')}% de la vida máxima` });
       }
-      // Crítico (solo AA físico): daño × DAÑO CRÍT, hacia arriba. Las reglas de impacto no critean.
+      // Crítico: daño × DAÑO CRÍT, hacia arriba. Las reglas de impacto no critean.
       // \u00abSiguiente AA cr\u00edtico\u00bb (Golpe de escudo de luz): sin cr\u00edtico marcado, critea con X% del da\u00f1o cr\u00edtico total = \u00d7 (1 + X% \u00d7 (DA\u00d1O CR\u00cdT \u2212 1)).
       // Con el cr\u00edtico ya marcado solo cuentan las reglas con \u00abSi ya era cr\u00edtico\u00bb (Bombardeo inicial: 100% + 15% verdadero).
-      const forced = type === 'AD' && target ? forcedCritFor(participant, level, effectData, target, critOn) : null;
+      const forced = target ? forcedCritFor(participant, level, effectData, target, critOn) : null;
       forcedCrit = forced;
-      const critical = (critOn || !!forced) && type === 'AD';
+      const critical = critOn || !!forced;
       aaCritical = critical;
       const normal = total;
       const noCrit = critical ? critNoDamageOwner() : undefined;
       const fullMult = critMultiplier(stats as Record<string, unknown>);
       const mult = critical && !noCrit ? (forced ? 1 + (forced.pct / 100) * (fullMult - 1) : fullMult) : 1;
       if (critical && !noCrit) total = Math.ceil(normal * mult);
-      headline = `«AA»${critical ? ' CRÍTICO' : ''} ${formatDamageAmount(total)} de ${formatDamageType(type === 'AP' ? 'magico' : 'fisico')}`;
+      aaCritMult = critical && !noCrit ? mult : 1;
+      // AA potenciado con «% del daño del AA»: el AA hace ese % (crítico: critPct % × DAÑO CRÍT si está; si no, el % × DAÑO CRÍT).
+      const empAa = target ? empoweredAaDamageFor(attackLevel) : null;
+      if (empAa) {
+        const critHit = critical && !noCrit;
+        const factor = critHit ? ((empAa.critPct ?? empAa.pct) / 100) * mult : empAa.pct / 100;
+        total = Math.ceil(normal * factor - 1e-9);
+        empSplash = Math.ceil(normal * empAa.pct / 100 - 1e-9);
+        const empBase = normal === rolledTotal ? `tu tirada de AD (${fmt(normal)})` : `tu tirada de AD + modificadores del AA (${fmt(normal)})`;
+        empAaLine = `${empAa.owner.seal} «${empAa.owner.name}»: AA potenciado = ${critHit ? `CRÍTICO ${fmt(empAa.critPct ?? empAa.pct)}% de ${empBase} × DAÑO CRÍT ${fmt(mult)}` : `${fmt(empAa.pct)}% de ${empBase}`} = ${fmt(total)}`;
+        critChips.push({ kind: 'buff', text: `AA pot. ${fmt(total)}`, title: empAaLine });
+      }
+      headline = `«AA»${critical ? ' CRÍTICO' : ''} ${formatDamageAmount(total)} de ${formatDamageType('fisico')}`;
       const dice = roll.groups.map(group => `${group.sign < 0 ? '−' : ''}${group.count}d${group.sides}: [${group.rolls.join(', ')}]`);
-      const pctLabel = `${Math.round(pct * 1000) / 10}%`;
       detail = [
-        pct === 1 ? null : `${type} ${formatDamageAmount(rolledTotal)} × ${pctLabel} = ${formatDamageAmount(total)}`,
-        `${type} total ${String(source)}`,
+        `AD total ${String(source)}`,
         ...rollAmpLines(aaAmp),
         ...dice,
       ].filter(Boolean).join(' · ');
-      const raw = pct === 1 ? rolledTotal : rolledTotal * pct;
+      aaRollLineAt = mainLog.length;
       mainLog.push(
-        `AA ${type} de ${participant.name}${target ? ` → ${target.name}` : ' (sin objetivo)'}`,
-        `Daño ${type === 'AP' ? 'mágico' : 'físico'} = ${type} total ${String(source)}: ${rollText(roll)}${aaAmp.bonus ? ` + ${fmt(aaAmp.bonus)} (\u00edtems) = ${fmt(rolledTotal)}` : ''}${pct === 1 ? '' : ` × ${pctLabel} (AP por nivel ${attackLevel}) = ${fmt(raw)}${total !== raw ? ` → ${fmt(total)} (redondeo ↑)` : ''}`}`,
+        `Daño físico (AD ${String(source)}): ${rollText(roll)}${aaAmp.bonus ? ` + ${fmt(aaAmp.bonus)} (\u00edtems) = ${fmt(rolledTotal)}` : ''}`,
         ...rollAmpLines(aaAmp),
         ...aaMods.log,
         ...(forced ? [`${forced.name}: ${forced.alreadyCrit ? 'ya era cr\u00edtico \u2192 cr\u00edtico' : 'AA cr\u00edtico forzado'} al ${fmt(forced.pct)}% del da\u00f1o cr\u00edtico total \u2192 \u00d7 (1 + ${fmt(forced.pct)}% \u00d7 (${fmt(fullMult)} \u2212 1)) = \u00d7 ${fmt(mult)}`] : []),
@@ -2684,6 +2951,7 @@ export default function CombatAbilityUseSection({
         ...(critical && !noCrit ? [`CRÍTICO: ${fmt(normal)} × DAÑO CRÍT ${fmt(mult)} = ${fmt(normal * mult)}${total !== normal * mult ? ` → ${fmt(total)} (redondeo ↑)` : ''} (los efectos de impacto no critean)`] : []),
       );
       critChips.push(...rollAmpChips(aaAmp), ...aaMods.chips);
+      if (empAaLine) mainLog.push(empAaLine);
       if (forced) critChips.push({ kind: 'buff', text: `${forced.name} ${fmt(forced.pct)}% cr\u00edt.`, title: `AA cr\u00edtico forzado: \u00d7 ${fmt(mult)} (DA\u00d1O CR\u00cdT ${fmt(fullMult)})` });
       if (critical) critChips.push({ kind: 'crit', text: noCrit ? 'CRÍTICO sin daño' : 'CRÍTICO', title: noCrit ? `${noCrit}: los críticos no hacen daño extra` : `× ${fmt(mult)} (DAÑO CRÍT)` });
     } catch (caught) {
@@ -2695,8 +2963,8 @@ export default function CombatAbilityUseSection({
     setBusy(true);
     try {
       if (actions) await combatPatchRef.current({ actionsLeft: actions });
-      const aaType = type === 'AP' ? 'magic' as const : 'physical' as const;
-      const aaCrit = (type === 'AD' && (critOn || !!forcedCrit)) || (type === 'AP' && critOn && hasCinderbloom(participant, effectData));
+      const aaType = 'physical' as const;
+      const aaCrit = critOn || !!forcedCrit;
       let aaMarkBonus = 0;
       let aaMarkType: 'physical' | 'magic' | 'true' | undefined;
       let markBonuses = target?.bonuses;
@@ -2767,7 +3035,13 @@ export default function CombatAbilityUseSection({
         }
       }
       if (target && !damage) headline = `${headline} → ${target.name}`;
-      if (target) mainLog.push(...hpLine(damage), ...defenseLines([target.id], stats as Record<string, unknown>, type === 'AP' ? 'magic' : 'physical'));
+      if (target) {
+        // Compacto: la vida va en la línea de la tirada y el impacto arriba del todo.
+        const hp = hpLine(damage);
+        if (hp.length && aaRollLineAt >= 0 && aaRollLineAt < mainLog.length) mainLog[aaRollLineAt] = `${mainLog[aaRollLineAt]} · ${hp[0]}`;
+        else mainLog.push(...hp);
+        mainLog.unshift(...defenseLines([target.id], stats as Record<string, unknown>, 'physical'));
+      }
       // Robo de vida (el AA) + omnivampirismo: cura el % del daño del AA.
       const vamp = damage ? await vampFor(total, true, 'AA') : null;
       if (vamp) { mainLog.push(...vamp.log); critChips.push(...vamp.chips); }
@@ -2806,11 +3080,12 @@ export default function CombatAbilityUseSection({
           }
           bonuses = spent.bonuses;
           const adRatio = owner.ability.damage?.ad ? (rankValue(owner.ability.damage.ad, owner.rank) ?? 0) : 0;
-          const ad = numericStat((stats as Record<string, unknown>).ad);
+          const adRoll = adRatio ? rollScalingStat('ad', stats as Record<string, unknown>, Math.random, participantRollAmps(participant)) : null;
+          const ad = adRoll?.value ?? 0;
           const adPart = Math.round(ad * adRatio);
-          const hpPart = hpDamageAmount(owner.ability.damage, owner.rank, hpForDamage(owner.ability.damage, target) ?? { current: 0 }, adForHpDamage(owner.ability.damage, stats as { ad?: unknown; bonus?: { ad?: unknown } }));
+          const hpPart = capHpNonChampion(owner.ability.damage, target, hpDamageAmount(owner.ability.damage, owner.rank, hpForDamage(owner.ability.damage, target) ?? { current: 0 }, adForHpDamage(owner.ability.damage, stats as { ad?: unknown; bonus?: { ad?: unknown } }))).amount;
           const extra = adPart + hpPart;
-          shotLog.push(`${owner.seal} «${owner.name}»: disparo de sector ${spent.index + 1}/${shots.count} → ${extra} ( ${fmt(adRatio * 100)}% AD = ${adPart}${hpPart ? ` + vida ${hpPart}` : ''} ); CD ${cooldown} t. · quedan ${spent.readyAfter} listos. Cono (dirección a mano) a otros enemigos.`);
+          shotLog.push(`${owner.seal} «${owner.name}»: disparo de sector ${spent.index + 1}/${shots.count} → ${extra} ( ${fmt(adRatio * 100)}% tirada de AD (${adRoll?.text ?? '0'}) = ${adPart}${hpPart ? ` + vida ${hpPart}` : ''} ); CD ${cooldown} t. · quedan ${spent.readyAfter} listos. Cono (dirección a mano) a otros enemigos.`);
           shotChips.push({ kind: 'buff', text: `${owner.name} ${spent.readyAfter}/${shots.count}`, title: `Disparo ${spent.index + 1} en CD ${cooldown} t.` });
           if (extra > 0 && onTargetDamage) {
             const { damage: shotDamage, kills: more } = await damageTargets(onTargetDamage, [target.id], extra);
@@ -2840,7 +3115,9 @@ export default function CombatAbilityUseSection({
           if (!emp || owner.rank < 1) continue;
           const state = empoweredAaState(bonuses, owner.name);
           if (!state.ready) {
-            if (emp.reduceOnAuto) {
+            if (emp.reduceOnAuto && emp.reduceOnAutoChampionsMonsters && !isChampionOrMonster(target)) {
+              empLog.push(`${owner.seal} «${owner.name}»: el AA a ${target.name} no reduce el CD (solo campeones o monstruos)`);
+            } else if (emp.reduceOnAuto) {
               const reduced = reduceEmpoweredAaCooldown(bonuses, owner.name, emp.reduceOnAuto);
               if (reduced) {
                 bonuses = reduced.bonuses;
@@ -2854,6 +3131,25 @@ export default function CombatAbilityUseSection({
           if (emp.skipAboveHpPct && selfHp?.max && selfHp.current / selfHp.max > emp.skipAboveHpPct / 100) {
             empLog.push(`${owner.seal} «${owner.name}»: AA potenciado no se dispara (vida ${fmt(selfHp.current)}/${fmt(selfHp.max)} por encima del ${emp.skipAboveHpPct}%)`);
             continue;
+          }
+          // Enemigos cercanos: se eligen ahora; reciben el mismo % del daño del AA (sin crítico) y cuentan para la cura por enemigo.
+          let extraIds: string[] = [];
+          if (emp.nearbyTargets) {
+            const pool = participants.filter(entry => entry.id !== participant.id && entry.id !== target.id && !entry.defeated && !isCaptured(entry) && (participantHp(entry)?.current ?? 1) > 0);
+            if (pool.length) {
+              const radius = emp.nearbyRadius ? ` (radio ${emp.nearbyRadius} casilla${emp.nearbyRadius === 1 ? '' : 's'})` : '';
+              const picked = await askTargets(`«${owner.name}»: ¿a quién más alcanza el AA potenciado?${radius}`, '', undefined, pool, 'Aplicar');
+              extraIds = picked.filter(id => id !== target.id && pool.some(entry => entry.id === id));
+            }
+            if (extraIds.length && emp.aaDamagePct?.length && empSplash > 0 && onTargetDamage) {
+              for (const id of extraIds) {
+                const hit = await onTargetDamage(id, empSplash, { damageType: 'physical', attackerId: participant.id, fromRule: true });
+                empLog.push(`${owner.seal} «${owner.name}»: AA potenciado (área) ${fmt(empSplash)} físico → ${participants.find(entry => entry.id === id)?.name ?? id}`, ...hpLine(hit));
+              }
+              empChips.push({ kind: 'buff', text: `Área ×${extraIds.length}`, title: `${owner.name}: ${fmt(empSplash)} físico a cada uno` });
+            } else if (!extraIds.length) {
+              empLog.push(`${owner.seal} «${owner.name}»: sin enemigos cercanos alcanzados`);
+            }
           }
           const tier = emp.byLevel ? milestoneRank(attackLevel) : owner.rank;
           const pct = emp.healHpPct?.length ? (rankValue(emp.healHpPct, tier) ?? 0) : 0;
@@ -2879,14 +3175,19 @@ export default function CombatAbilityUseSection({
               healText = healText ? `${healText} + ${given.text}` : given.text;
             }
           }
-          if (emp.healPerTarget) empLog.push(`${owner.seal} «${owner.name}»: la cura es por cada enemigo del área (el del AA es automático; el resto, a mano)`);
+          const healTimes = emp.healPerTarget ? 1 + extraIds.length : 1;
+          if (healAmount && healTimes > 1) {
+            healText = `(${healText || 'cura'}) × ${healTimes} enemigos`;
+            healAmount *= healTimes;
+          }
+          if (emp.healPerTarget && !emp.nearbyTargets) empLog.push(`${owner.seal} «${owner.name}»: la cura es por cada enemigo del área (el del AA es automático; el resto, a mano)`);
           const healUndo = onPoolChange && healAmount ? await onPoolChange('heal', healAmount) : null;
           if (healUndo) empUndos.push(healUndo);
           if (healAmount) {
             empLog.push(`${owner.seal} «${owner.name}»: AA potenciado cura ${healAmount} (${healText || 'cura'}${healUndo ? '' : ' · a mano / ya al máximo'})`);
             empChips.push({ kind: 'heal', text: `Cura ${healAmount}`, title: owner.name });
           }
-          if (emp.applyAbilityDamage && hasDamageScaling(owner.ability.damage)) {
+          if (emp.applyAbilityDamage && !emp.aaDamagePct?.length && hasDamageScaling(owner.ability.damage)) {
             const stats = ownerDamageStats();
             if (!stats) {
               empLog.push(`${owner.seal} «${owner.name}»: daño del AA potenciado a mano (sin ficha)`);
@@ -2894,7 +3195,7 @@ export default function CombatAbilityUseSection({
               try {
                 const rolled = rollAbilityDamageFor(participant, owner.ability.damage!, stats, owner.rank);
                 if (rolled.total > 0 && onTargetDamage) {
-                  const extra = await applyToTargets(owner, owner.ability, rolled.total, [target.id], [], empLog, { skipEffects: true, lifeSteal: false });
+                  const extra = await applyToTargets(owner, owner.ability, rolled.total, [target.id, ...extraIds], [], empLog, { skipEffects: true, lifeSteal: false });
                   void extra;
                   empLog.push(`${owner.seal} «${owner.name}»: AA potenciado ${fmt(rolled.total)}${owner.ability.damage?.type ? ` ${owner.ability.damage.type}` : ''} → ${target.name}`);
                   empChips.push({ kind: 'buff', text: `AA pot. ${fmt(rolled.total)}`, title: owner.name });
@@ -2903,7 +3204,7 @@ export default function CombatAbilityUseSection({
                 empLog.push(`${owner.seal} «${owner.name}»: daño del AA potenciado a mano (${caught instanceof Error ? caught.message : 'no se pudo calcular'})`);
               }
             }
-            if (owner.ability.area) empLog.push(`${owner.seal} «${owner.name}»: el AA potenciado también golpea el área (elige zona a mano)`);
+            if (owner.ability.area && !emp.nearbyTargets) empLog.push(`${owner.seal} «${owner.name}»: el AA potenciado también golpea el área (elige zona a mano)`);
           }
           const started = startEmpoweredAaCooldown(bonuses, owner.name, emp, tier, newBonusId);
           bonuses = started.bonuses;
@@ -2993,15 +3294,18 @@ export default function CombatAbilityUseSection({
             const lastCharge = chargesLeft <= 1;
             const applyEffectNow = !!(armed.effectName && armed.effectDuration) && (lastCharge || armed.effectOnLastCharge === false);
             if (lastCharge) bonuses = bonuses.filter(bonus => bonus.source !== abilityArmedAaSource(owner.name));
-            else bonuses = bonuses.map(bonus => bonus.source === abilityArmedAaSource(owner.name) ? { ...bonus, amount: chargesLeft - 1 } : bonus);
-            if (stats && (armed.ad?.length || armed.ap?.length)) {
+            else bonuses = bonuses.map(bonus => bonus.source === abilityArmedAaSource(owner.name) ? { ...bonus, amount: chargesLeft - 1, ...(armed.refreshOnHit && armed.turns ? { turns: armed.turns } : {}) } : bonus);
+            if (stats && (armed.ad?.length || armed.ap?.length || armed.flat?.length)) {
               try {
-                const rolled = rollAbilityDamageFor(participant, { type: armed.type, ad: armed.ad, ap: armed.ap, adSource: armed.adSource, apSource: armed.apSource }, stats, owner.rank);
-                if (rolled.total > 0 && onTargetDamage) {
-                  const extra = await applyToTargets(owner, { ...owner.ability, effect: armed.effect, effectName: armed.effectName, effectDuration: armed.effectDuration, effectTarget: applyEffectNow ? 'enemy' : owner.ability.effectTarget }, rolled.total, [target.id], applyEffectNow ? [target.id] : [], armLog, applyEffectNow ? undefined : { skipEffects: true, lifeSteal: false });
+                const rolled = rollAbilityDamageFor(participant, { type: armed.type, flat: armed.flat, ad: armed.ad, ap: armed.ap, adSource: armed.adSource, apSource: armed.apSource }, stats, owner.rank);
+                // critScales: el daño extra del AA armado también se multiplica por el crítico del AA.
+                const critBoost = !!armed.critScales && aaCritMult > 1;
+                const armedTotal = critBoost ? Math.ceil(rolled.total * aaCritMult) : rolled.total;
+                if (armedTotal > 0 && onTargetDamage) {
+                  const extra = await applyToTargets(owner, { ...owner.ability, effect: armed.effect, effectName: armed.effectName, effectDuration: armed.effectDuration, effectTarget: applyEffectNow ? 'enemy' : owner.ability.effectTarget }, armedTotal, [target.id], applyEffectNow ? [target.id] : [], armLog, applyEffectNow ? undefined : { skipEffects: true, lifeSteal: false });
                   kills = [...new Set([...kills, ...extra])];
-                  armLog.push(`${owner.seal} «${owner.name}»: AA armado ${fmt(rolled.total)}${armed.type ? ` ${armed.type}` : ''} (${lastCharge ? 'último' : `quedan ${chargesLeft - 1}`})`);
-                  armChips.push({ kind: 'buff', text: `AA armado ${fmt(rolled.total)}`, title: owner.name });
+                  armLog.push(`${owner.seal} «${owner.name}»: AA armado ${fmt(armedTotal)}${armed.type ? ` ${armed.type}` : ''}${critBoost ? ` (crítico: ${fmt(rolled.total)} × ${fmt(aaCritMult)})` : ''} (${lastCharge ? `último${applyEffectNow && armed.effectName ? ` → «${armed.effectName}»` : ''}` : `quedan ${chargesLeft - 1}${armed.refreshOnHit && armed.turns ? `, duración renovada a ${armed.turns} t.` : ''}`})`);
+                  armChips.push({ kind: 'buff', text: `AA armado ${fmt(armedTotal)}`, title: owner.name });
                 }
               } catch (caught) {
                 armLog.push(`${owner.seal} «${owner.name}»: AA armado a mano (${caught instanceof Error ? caught.message : 'no se pudo calcular'})`);
@@ -3068,8 +3372,8 @@ export default function CombatAbilityUseSection({
           const takeIds = rec.champion ? championKillIds(allKills) : allKills;
           if (!takeIds.length) continue;
           nextBonuses = grantAbilityRecast(nextBonuses, entry.name, rec, newBonusId, entry.name);
-          takeLog.push(`${entry.seal} «${entry.name}»: recast por ${rec.champion ? 'derribo de campeón' : 'eliminación/asistencia'} ×${rec.times}${rec.turns ? ` ${rec.turns} t.` : ' hasta usarlo'}${rec.max ? ` (máx. ${rec.max})` : ''}`);
-          takeChips.push({ kind: 'buff', text: `Recast ${entry.name}`, title: rec.champion ? 'Al derribar campeón' : 'Al matar / asistir' });
+          takeLog.push(`${entry.seal} «${entry.name}»: ${rec.manaOnly ? 'reuso (paga maná, no gasta habilidad del turno)' : 'recast'} por ${rec.champion ? 'derribo de campeón' : 'eliminación/asistencia'} ×${rec.times}${rec.turns ? ` ${rec.turns} t.` : ' hasta usarlo'}${rec.max ? ` (máx. ${rec.max})` : ''}`);
+          takeChips.push({ kind: 'buff', text: `${rec.manaOnly ? 'Reuso' : 'Recast'} ${entry.name}`, title: rec.champion ? 'Al derribar campeón' : 'Al matar / asistir' });
         }
         if (takeLog.length) {
           const original = participant.bonuses ?? [];
@@ -3078,9 +3382,12 @@ export default function CombatAbilityUseSection({
         }
       }
       if (target) seed = await detonateMarks([target.id], 'aa', undefined, seed);
-      const passive: PassiveResult = target ? await passivesFor('on-hit', [target.id], [...kills, ...shotKills], false, undefined, seed, { critical: aaCrit, phantomHits }) : { note: '' };
+      if (target && !explosionPicking) flushExplosions();
+      const passive: PassiveResult = target ? await passivesFor('on-hit', [target.id], [...kills, ...shotKills], false, undefined, seed, { critical: aaCrit, phantomHits, hitAdRoll: aaHitRoll }) : { note: '' };
       if (target) {
-        let waveBonuses = seed?.bonuses ?? participant.bonuses ?? [];
+        // Parte de lo que acaban de guardar las pasivas (cargas por impacto, etc.); la copia de antes del AA las borraba.
+        const waveStart = passive.bonuses ?? seed?.bonuses ?? participant.bonuses ?? [];
+        let waveBonuses = waveStart;
         const waveLog: string[] = [];
         const waveChips: ResultChip[] = [];
         const waveStats = player
@@ -3114,14 +3421,13 @@ export default function CombatAbilityUseSection({
             waveLog.push(`${owner.seal} «${owner.name}»: oleada al AA a mano (${caught instanceof Error ? caught.message : 'no se pudo calcular'})`);
           }
         }
-        if (waveLog.length || waveChips.length) {
-          if (onBonusesSave) await onBonusesSave(waveBonuses);
-          if (seed) seed.bonuses = waveBonuses;
-          passive.log = [...(passive.log ?? []), ...waveLog];
-          passive.chips = [...(passive.chips ?? []), ...waveChips];
-        } else if (onBonusesSave) {
+        if (waveBonuses !== waveStart && onBonusesSave) {
           await onBonusesSave(waveBonuses);
           if (seed) seed.bonuses = waveBonuses;
+        }
+        if (waveLog.length || waveChips.length) {
+          passive.log = [...(passive.log ?? []), ...waveLog];
+          passive.chips = [...(passive.chips ?? []), ...waveChips];
         }
       }
       const finalUse = withPassives(withTargetDamage(use, damage), passive);
@@ -3154,6 +3460,7 @@ export default function CombatAbilityUseSection({
         if (used && sameAbilityName(used.name, owner.name)) continue;
         const mode = mark.detonateOn ?? 'both';
         if (mode !== 'both' && mode !== via) continue;
+        if (via === 'ability' && mark.detonateNeedsDamage && !damaging) continue;
         const source = `ability:${owner.name}`;
         const effect = who.effects.find(entry => entry.source === source && (entry.duration ?? 0) > 0);
         if (!effect) continue;
@@ -3166,7 +3473,7 @@ export default function CombatAbilityUseSection({
         detonated.add(who.id);
         const viaLabel = via === 'aa' ? 'AA' : (used ? `${used.seal} «${used.name}»` : 'habilidad');
         next.log.push(`${owner.seal} «${owner.name}»: detona la marca en ${who.name} (${viaLabel})`);
-        if (owner.ability.area) next.log.push(`${owner.seal} «${owner.name}»: la explosión cubre el área (otros enemigos, a mano)`);
+        if (owner.ability.area && !mark.areaPick) next.log.push(`${owner.seal} «${owner.name}»: la explosión cubre el área (otros enemigos, a mano)`);
         if (mark.damageOnDetonate !== false && hasDamageScaling(owner.ability.damage)) {
           if (!stats) {
             next.log.push(`${owner.seal} «${owner.name}»: daño de la detonación a mano (sin ficha)`);
@@ -3175,8 +3482,12 @@ export default function CombatAbilityUseSection({
               const rolled = rollAbilityDamageFor(participant, owner.ability.damage!, stats, owner.rank);
               if (rolled.total > 0 && onTargetDamage) {
                 await applyToTargets(owner, owner.ability, rolled.total, [who.id], [], next.log, { skipEffects: true, lifeSteal: false });
-                next.log.push(`${owner.seal} «${owner.name}»: detonación ${fmt(rolled.total)}${owner.ability.damage?.type ? ` ${owner.ability.damage.type}` : ''} → ${who.name}`);
+                next.log.push(`${owner.seal} «${owner.name}»: detonación ${fmt(rolled.total)}${owner.ability.damage?.type ? ` ${owner.ability.damage.type}` : ''} → ${who.name}${mark.areaPick && owner.ability.area ? ' (eliges a quién más alcanza la explosión)' : ''}`);
                 next.chips.push({ kind: 'buff', text: `Marca ${fmt(rolled.total)}`, title: `${owner.name} → ${who.name}` });
+                if (mark.areaPick && owner.ability.area) {
+                  const candidates = enemiesOf().filter(entry => entry.id !== who.id && !entry.defeated).map(entry => entry.id);
+                  if (candidates.length) pendingExplosions.current.push({ row: owner, amount: rolled.total, centerId: who.id, candidates });
+                }
               }
             } catch (caught) {
               next.log.push(`${owner.seal} «${owner.name}»: detonación a mano (${caught instanceof Error ? caught.message : 'no se pudo calcular'})`);
@@ -3213,7 +3524,7 @@ export default function CombatAbilityUseSection({
           if (!who) continue;
           const prev = who.effects.find(entry => entry.source === source && (entry.duration ?? 0) > 0) ?? null;
           const snapshot: Record<string, CombatEffect | null> = { [who.id]: prev };
-          await onApplySourcedEffect([who.id], { source, name: markName, duration: mark.turns, restore: snapshot });
+          await onApplySourcedEffect([who.id], { source, name: markName, duration: mark.turns });
           next.undos.push(async () => {
             await onApplySourcedEffect([who.id], { source, name: markName, duration: 1, restore: snapshot });
           });
@@ -3226,7 +3537,7 @@ export default function CombatAbilityUseSection({
     return changed || seed ? next : seed;
   };
 
-  const applyToTargets = async (row: AbilityRow, ability: Ability, amount: number, targetIds: string[], effectIds: string[] = targetIds, logOut?: string[], opts?: { skipEffects?: boolean; lifeSteal?: boolean; effectName?: string; effectDuration?: number; critical?: boolean; damageType?: 'physical' | 'magic' | 'true'; fromAbility?: boolean }): Promise<string[]> => {
+  const applyToTargets = async (row: AbilityRow, ability: Ability, amount: number, targetIds: string[], effectIds: string[] = targetIds, logOut?: string[], opts?: { skipEffects?: boolean; lifeSteal?: boolean; effectName?: string; effectDuration?: number; extraEffects?: { name: string; duration: number; value?: number }[]; critical?: boolean; damageType?: 'physical' | 'magic' | 'true'; fromAbility?: boolean }): Promise<string[]> => {
     if (targetIds.length === 0 && effectIds.length === 0) return [];
     let hits = targetIds;
     let fxIds = effectIds;
@@ -3242,6 +3553,7 @@ export default function CombatAbilityUseSection({
           else await onTargetBonuses?.(targetId, () => nextBonuses);
         },
       });
+      pendingShieldUndos.current.push(...blocked.undos);
       if (blocked.lines.length) {
         logOut?.push(...blocked.lines);
         setLastUse(current => current ? { ...current, log: [...(current.log ?? []), ...blocked.lines] } : current);
@@ -3299,7 +3611,9 @@ export default function CombatAbilityUseSection({
     const effectDuration = opts?.effectDuration ?? ability.effectDuration;
     const effectName = (opts?.effectName ?? ability.effectName ?? '').trim() || row.name;
     if (opts?.skipEffects || typeof effectDuration !== 'number' || (ability.effectTarget !== 'enemy' && opts?.effectDuration == null) || !(effectDuration > 0) || fxIds.length === 0) return kills;
-    const effectValue = rankValue(ability.effect?.[0]?.values, row.rank);
+    // Valor del estado como % entero (0.3 → 30), igual que el estado de la pasiva; fuera de 1-99 no se guarda.
+    const rawEffectValue = rankValue(ability.effect?.[0]?.values, row.rank);
+    const effectValue = rawEffectValue != null ? Math.round(Math.abs(rawEffectValue) <= 1 ? rawEffectValue * 100 : rawEffectValue) : undefined;
     await onApplySourcedEffect(fxIds, {
       source: `ability:${row.name}`,
       name: effectName,
@@ -3308,6 +3622,15 @@ export default function CombatAbilityUseSection({
       maxStacks: ability.maxStacks,
       ...(effectValue != null ? { value: effectValue } : {}),
     });
+    // Efectos extra (p. ej. «Ralentizado 90%» con el Miedo al detonar): cada uno con su propio origen, con Deshacer.
+    for (const more of opts?.extraEffects ?? []) {
+      if (!(more.duration > 0)) continue;
+      const moreSource = `ability:${row.name}:${more.name}`.slice(0, 80);
+      const snap: Record<string, CombatEffect | null> = Object.fromEntries(fxIds.map(id => [id, (participants.find(entry => entry.id === id)?.effects ?? []).find(effect => effect.source === moreSource) ?? null]));
+      await onApplySourcedEffect(fxIds, { source: moreSource, name: more.name, duration: more.duration, ...(more.value != null ? { value: more.value } : {}) });
+      pendingShieldUndos.current.push(async () => { await onApplySourcedEffect(fxIds, { source: moreSource, name: more.name, duration: 1, restore: snap }); });
+      logOut?.push(`«${more.name}» ${more.duration} t. a ${fxIds.length} objetivo(s)`);
+    }
     if (isImmobilizeEffectName(effectName) && activeMandateAmp(participant, effectData)) {
       await onApplySourcedEffect(fxIds, { source: 'item:control', name: 'Mandato (+7% daño)', duration: 2, value: 7 });
       logOut?.push(`Mandato: +7% de daño 2 t. a ${fxIds.length} objetivo(s) inmovilizado(s)`);
@@ -3420,7 +3743,7 @@ export default function CombatAbilityUseSection({
         log.push(`${row.seal} «${row.name}»: «${status.name}» en ${participant.name} ${statusTurns} t. (en el rastro)`);
         chips.push({ kind: 'buff', text: `${status.name} ${statusTurns}t`, title: row.name });
         const statEntries = [
-          ...(status.stat ? [{ stat: status.stat, amount: status.amount, pct: status.pct, amountValues: status.amountValues, pctValues: status.pctValues }] : []),
+          ...(status.stat ? [{ stat: status.stat, amount: status.amount, pct: status.pct, amountValues: status.amountValues, pctValues: status.pctValues, lol: status.lol }] : []),
           ...(status.stats ?? []),
         ];
         for (const entry of statEntries) {
@@ -3433,8 +3756,9 @@ export default function CombatAbilityUseSection({
           const amount = Math.round(selfStatusStatBonus({ ...status, stat: entry.stat, amount: resolved.amount, pct: resolved.pct }, current)?.amount ?? 0);
           if (!amount) continue;
           const statSource = `${selfPrefix}:${entry.stat}`.slice(0, 80);
-          bonuses = [...bonuses.filter(bonus => bonus.source !== statSource), { id: newBonusId(), stat: entry.stat as CombatBonus['stat'], amount, turns: statusTurns, source: statSource, label: status.name.slice(0, 80) }];
-          log.push(`${row.seal} «${row.name}»: ${entry.stat} ${amount > 0 ? '+' : ''}${amount} ${statusTurns} t.`);
+          const lolStat = entry.lol === true && (entry.stat === 'ad' || entry.stat === 'ap');
+          bonuses = [...bonuses.filter(bonus => bonus.source !== statSource), { id: newBonusId(), stat: entry.stat as CombatBonus['stat'], amount, turns: statusTurns, source: statSource, label: status.name.slice(0, 80), ...(lolStat ? { lol: true } : {}) }];
+          log.push(`${row.seal} «${row.name}»: ${entry.stat} ${amount > 0 ? '+' : ''}${amount}${lolStat ? ' del LoL (se suma al total del LoL y pasa a dados)' : ''} ${statusTurns} t.`);
           chips.push({ kind: 'buff', text: `${entry.stat} ${amount > 0 ? '+' : ''}${amount}`, title: `${status.name} ${statusTurns} t.` });
         }
       }
@@ -3447,6 +3771,26 @@ export default function CombatAbilityUseSection({
       setBusy(false);
     }
   };
+  /** Explosión de la marca: el mismo daño a los otros enemigos elegidos (el Deshacer va con el de la habilidad). */
+  const applyExplosion = async (pick: ExplosionPick, ids: string[]) => {
+    if (ids.length) {
+      setBusy(true);
+      setError(null);
+      try {
+        const log: string[] = [];
+        await applyToTargets(pick.row, pick.row.ability, pick.amount, ids, [], log, { skipEffects: true, lifeSteal: false });
+        const center = participants.find(entry => entry.id === pick.centerId)?.name ?? '';
+        const line = `${pick.row.seal} «${pick.row.name}»: la explosión (bajo ${center}) también alcanza a ${ids.map(id => participants.find(entry => entry.id === id)?.name ?? id).join(', ')} → ${fmt(pick.amount)} a cada uno`;
+        setLastUse(prev => (prev ? { ...prev, log: [...(prev.log ?? []), ...log, line] } : prev));
+        logCombat({ title: `${pick.row.seal} «${pick.row.name}»: explosión de la marca`, lines: [...log, line], actor: participant.name });
+      } catch (caught) {
+        setError(caught instanceof Error ? caught.message : 'No se pudo aplicar la explosión');
+      } finally {
+        setBusy(false);
+      }
+    }
+    flushExplosions();
+  };
   const applyCenterEffect = async (row: AbilityRow, ids: string[]) => {
     if (!ids.length) return;
     const effect = row.ability.mechanics?.centerEffect;
@@ -3455,9 +3799,25 @@ export default function CombatAbilityUseSection({
     setError(null);
     try {
       const duration = effect.duration;
-      const log: string[] = [];
-      await applyToTargets(row, { ...row.ability, effectName: effect.name, effectDuration: duration, effectTarget: 'enemy', effect: [{ name: effect.name, values: effect.values, duration: [duration] }] }, 0, [], ids, log);
-      setLastUse({ headline: `${row.seal} «${row.name}»: «${effect.name}» en el centro ${duration} t.`, log });
+      // Origen propio (no pisa la ralentización del área, que usa ability:<nombre>); con Deshacer encadenado al de la habilidad.
+      const source = `ability:${row.name}:centro`.slice(0, 80);
+      const snap: Record<string, CombatEffect | null> = Object.fromEntries(ids.map(id => [id, (participants.find(entry => entry.id === id)?.effects ?? []).find(fx => fx.source === source) ?? null]));
+      const value = rankValue(effect.values, row.rank);
+      await onApplySourcedEffect(ids, { source, name: effect.name, duration, ...(value != null ? { value: Math.round(Math.abs(value) <= 1 ? value * 100 : value) } : {}) });
+      const names = ids.map(id => participants.find(entry => entry.id === id)?.name ?? id).join(', ');
+      const line = `«${effect.name}» ${duration} t. a los del centro: ${names}`;
+      const undoCenter = async () => { await onApplySourcedEffect(ids, { source, name: effect.name, duration: 1, restore: snap }); };
+      setLastUse(prev => {
+        if (!prev) return { headline: `${row.seal} «${row.name}»: ${line}`, log: [line], undo: () => { void undoCenter(); } };
+        const baseUndo = prev.undo;
+        return {
+          ...prev,
+          log: [...(prev.log ?? []), line],
+          chips: [...(prev.chips ?? []), { kind: 'buff', text: `${effect.name} (centro)`, title: names }],
+          undo: () => { void (async () => { await undoCenter(); baseUndo?.(); })(); },
+        };
+      });
+      logCombat({ title: `${row.seal} «${row.name}»: centro`, lines: [line] });
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : 'No se pudo aplicar el efecto del centro');
     } finally {
@@ -3469,6 +3829,21 @@ export default function CombatAbilityUseSection({
       {selfInAreaLabelFor(row.ability)}
     </button>
   ) : null;
+  const conditionalButton = (row: AbilityRow, className = 'combat-btn combat-btn--small') => {
+    const cond = row.ability.mechanics?.conditionalStats;
+    if (!cond || row.rank < 1) return null;
+    const on = conditionalOn(row);
+    const hint = cond.hintStatus?.trim().toLowerCase();
+    const withStatus = hint
+      ? participants.filter(entry => entry.id !== participant.id && (entry.effects ?? []).some(effect => (effect.duration ?? 0) > 0 && effect.name.toLowerCase().includes(hint))).map(entry => entry.name)
+      : [];
+    const title = `${cond.label}${hint ? ` · con «${cond.hintStatus}» ahora: ${withStatus.join(', ') || 'nadie'}` : ''}`;
+    return (
+      <button type="button" className={on ? `${className} combat-btn--gold` : className} disabled={locked} title={title} onClick={() => { void toggleConditional(row); }}>
+        {on ? `Quitar: ${cond.label}` : cond.label}
+      </button>
+    );
+  };
   const trapTitle = (row: AbilityRow) => row.ability.mechanics?.trap?.damageOnDetonate === false
     ? `¿Sigue a alcance? Detonar aplica «${row.ability.mechanics.trap.eruptEffectName ?? row.ability.mechanics.trap.eruptEffect?.[0]?.name ?? 'el efecto'}»`
     : `Detonar ${row.ability.mechanics?.trap?.name ?? row.name}`;
@@ -3487,6 +3862,17 @@ export default function CombatAbilityUseSection({
         onConfirm={ids => { const current = centerPicking; setCenterPicking(null); void applyCenterEffect(current.row, ids); }}
       onSkip={() => setCenterPicking(null)}
       onCancel={() => setCenterPicking(null)}
+    />
+  );
+  const explosionPicker = explosionPicking && (
+    <CombatTargetPicker
+      key={`explosion-${explosionPicking.row.key}-${explosionPicking.centerId}`}
+      title={`¿A quién más alcanza la explosión de «${explosionPicking.row.name}» (bajo ${participants.find(entry => entry.id === explosionPicking.centerId)?.name ?? 'el marcado'})? ${fmt(explosionPicking.amount)} a cada uno`}
+      targets={targets.filter(entry => explosionPicking.candidates.includes(entry.id))}
+      disabled={saving || busy}
+      onConfirm={ids => { const current = explosionPicking; setExplosionPicking(null); void applyExplosion(current, ids); }}
+      onSkip={() => { setExplosionPicking(null); flushExplosions(); }}
+      onCancel={() => { setExplosionPicking(null); flushExplosions(); }}
     />
   );
   const chainPicker = chainAsk && (
@@ -3518,7 +3904,8 @@ export default function CombatAbilityUseSection({
   const rowState = (row: AbilityRow, phase?: number) => {
     const ability = applyEvolve(activeAbility(row, phase), isAbilityEvolved(participant.bonuses, row.name));
     const spend = resolvedSpendKind(ability, row.ownerResource ? { resource: row.ownerResource } : undefined);
-    const recast = abilityRecast(participant.bonuses, row.name);
+    const recast = recastLive(row);
+    const reuse = recast ? undefined : abilityReuse(participant.bonuses, row.name);
     const toggle = row.ability.mechanics?.toggle ? abilityToggle(participant.bonuses, row.name) : undefined;
     const rawCost = spend.kind === 'none' || recast || toggle ? 0 : stackedAbilityCost(parseAbilityCost(ability.cost, row.rank) ?? 0, participant.bonuses, row.name, ability.mechanics?.costStacks);
     const rowCostAmp = spend.kind === 'pool' ? abilityCostAmpPct(participant.bonuses) : 0;
@@ -3551,6 +3938,7 @@ export default function CombatAbilityUseSection({
       toggle ? `Interruptor ON${toggle.turns ? ` ${toggle.turns} t.` : ' (hasta desactivar)'}${mechanics?.toggle?.fixedAttacks || mechanics?.selfStatus?.fixedAttacks ? ` · ataques fijos ${mechanics.toggle?.fixedAttacks ?? mechanics.selfStatus?.fixedAttacks}` : ''}` : '',
       buff && !toggle ? `Activa ${buff.turns ?? '—'} t.` : '',
       recast ? `Recast gratis ×${recast.amount}${typeof recast.turns === 'number' ? ` · ${recast.turns} t.` : ' · hasta usarlo'}` : '',
+      reuse ? `Reuso por derribo ×${reuse.amount} (paga maná, no gasta habilidad)${typeof reuse.turns === 'number' ? ` · ${reuse.turns} t.` : ''}` : '',
       mechanics?.execute ? `Execute ≤ ${mechanics.execute.hpPct}% vida máx.` : '',
       innateNote(row),
       pendingHeal(row) ? `Cura pendiente ${pendingHeal(row)!.amount} · ${pendingHeal(row)!.turns ?? '—'} t.` : '',
@@ -3570,14 +3958,18 @@ export default function CombatAbilityUseSection({
     else if (toggle || (mechanics?.selfStatus?.cancelable && (participant.effects.some(effect => effect.source === `ability:${row.name}`) || (participant.bonuses ?? []).some(bonus => bonus.source === abilitySelfStatSource(row.name) || bonus.source === abilitySelfDrSource(row.name))))) disabledReason = undefined;
     else if (mechanics?.innateShield) disabledReason = `Automática: ${innateNote(row)}`;
     else if (mechanics?.noAction && !mechanics.toggle && !mechanics.spellShield) disabledReason = 'Pasiva (se aplica sola)';
-    else if (left.abilities === 0 && !mechanics?.noAction) disabledReason = 'Sin habilidades este turno';
+    else if (left.abilities === 0 && !mechanics?.noAction && !reuse) disabledReason = 'Sin habilidades este turno';
     else if (row.rank < 1) disabledReason = 'Habilidad sin aprender (rango 0)';
     else if (charges && charges.left <= 0) disabledReason = `Sin cargas (0/${charges.max}${charges.recharge ? ` · recarga en ${charges.recharge} t.` : ''})`;
     else if (need && needStacks.count < need.count) disabledReason = `Necesita ${need.count} cargas de «${need.name}» (${needStacks.count}/${need.count})`;
     else if (shots && (sectorShotTrigger(mechanics!.sectorShots!) === 'cast' || sectorShotTrigger(mechanics!.sectorShots!) === 'both') && shots.ready <= 0) disabledReason = `Ninguna dirección lista (0/${mechanics!.sectorShots!.count})`;
     else if ((participant.bonuses ?? []).some(bonus => bonus.source === sectorGapSource(row.name) && (bonus.turns ?? 0) > 0)) disabledReason = `Intervalo entre dashes (${(participant.bonuses ?? []).find(bonus => bonus.source === sectorGapSource(row.name))?.turns} t.)`;
     else if (buff) disabledReason = `Ya activa (${buff.turns ?? '—'} t.)`;
-    else if (activeEffectOf(row) && (!recast || ability.mechanics?.selfStatus?.blocksRecast) && mechanics?.selfStatus?.blocksAbility !== false) disabledReason = activeEffectOf(row);
+    else if (mechanics?.armedAa?.lockWhileArmed && abilityArmedAaMarker(participant.bonuses, row.name)) {
+      const armedLeft = abilityArmedAaMarker(participant.bonuses, row.name);
+      disabledReason = `Quedan ${armedLeft?.amount ?? 1} AA armados${armedLeft?.turns != null ? ` (${armedLeft.turns} t.)` : ''}`;
+    }
+    else if (activeEffectOf(row) && !reuse && (!recast || ability.mechanics?.selfStatus?.blocksRecast) && mechanics?.selfStatus?.blocksAbility !== false) disabledReason = activeEffectOf(row);
     else if (spendPool && cost > spendPool.current) {
       disabledReason = `No hay ${spend.label.toLowerCase()} suficiente (${spendPool.current}/${spendPool.max})`;
     } else if (mechanics?.costHpMinCurrentPct) {
@@ -3587,7 +3979,7 @@ export default function CombatAbilityUseSection({
       }
     }
     const ending = !toggle && mechanics?.selfStatus?.cancelable && (participant.effects.some(effect => effect.source === `ability:${row.name}`) || (participant.bonuses ?? []).some(bonus => bonus.source === abilitySelfStatSource(row.name) || bonus.source === abilitySelfDrSource(row.name)));
-    return { spend, cost, spendPool, cdRemaining, effectRemaining, disabledReason, mechanicsNote, useLabel: toggle ? 'Desactivar' : ending ? 'Terminar' : recast ? 'Recast' : 'Usar' };
+    return { spend, cost, spendPool, cdRemaining, effectRemaining, disabledReason, mechanicsNote, useLabel: toggle ? 'Desactivar' : ending ? 'Terminar' : recast ? 'Recast' : reuse ? 'Reusar' : 'Usar' };
   };
 
   // Ficha de la habilidad (descripción, coste, mecánicas…): clic en la carta / en el nombre. No gasta nada.
@@ -3599,6 +3991,7 @@ export default function CombatAbilityUseSection({
         kicker={`${infoRow.seal} · ${participant.name}`}
         image={infoRow.image}
         rank={infoRow.rank}
+        byLevel={infoRow.seal === 'P'}
         costNow={infoState.cost > 0 ? `${infoState.cost} ${infoState.spend.label}` : undefined}
         championResource={infoRow.ownerResource}
         passiveBonus={passiveBonusBadge(infoRow.ability, infoRow.name, infoRow.rank, { level, playerStacks: player?.stacks, bonuses: participant.bonuses })}
@@ -3617,14 +4010,6 @@ export default function CombatAbilityUseSection({
         ))}
       </div>
     );
-    // Players: sus ataques básicos; campeones: uno según su rol (AP para magos / AP, si no AD).
-    const basic: { type: 'AD' | 'AP'; scaling?: number[] }[] = player
-      ? basicAttackEntries(player.basicAttack).map(entry => ({ type: entry.type === 'AP' ? 'AP' as const : 'AD' as const, scaling: entry.scaling }))
-      : champion
-        ? [{ type: /mago|ap\b|-ap/i.test(`${champion.roleId ?? ''} ${champion.role ?? ''}`) ? 'AP' as const : 'AD' as const }]
-        : npc
-          ? [{ type: 'AD' as const }]
-          : [];
     const canEditActions = (isAdmin || canSeeHp) && !!onActionsSave;
     // Velocidad de ataque / habilidad total ahora (con bonus del combate: Trascendencia): cada 100% ya va en el m\u00e1ximo; el resto, d100.
     const speedLine = player ? playerTotalLine(player.sheet, player.equipamiento, level, extra) : champion ? championDamageContext(champion, extra).stats : null;
@@ -3679,34 +4064,31 @@ export default function CombatAbilityUseSection({
               {counter('attacks')}
             </div>
             <div className="spell-grid spell-grid--auto">
-              {basic.length > 0 ? basic.map((entry, index) => (
-                <SpellCard
-                  key={entry.type + '-' + index}
-                  tone="auto"
-                  seal="AA"
-                  type={entry.type === 'AP' ? 'Daño mágico' : 'Daño físico'}
-                  name={`Ataque básico ${entry.type}`}
-                  note={isAdmin ? attackBlocked ?? `Clic: atacar (${entry.type === 'AP' ? `AP × ${Math.round(basicAttackPct('AP', player ? level : champion ? championDamageContext(champion, extra).level : level, entry.scaling) * 1000) / 10}%` : 'AD total'})` : undefined}
-                  onOpen={isAdmin && !attackBlocked && !locked ? () => { setAttackPick(entry.type); cancelPicking(); } : undefined}
-                />
-              )) : <div className="spell-grid__empty">Sin ataque básico definido</div>}
+              <SpellCard
+                tone="auto"
+                seal="AA"
+                type="Daño físico"
+                name="Ataque básico"
+                note={isAdmin ? attackBlocked ?? 'Clic: atacar (AD total)' : undefined}
+                onOpen={isAdmin && !attackBlocked && !locked ? () => { setAttackPick(true); cancelPicking(); } : undefined}
+              />
             </div>
             {attackPick && (
               <div className="combat-panel__picker">
-                <p className="combat-panel__picker-title">Objetivo del ataque básico {attackPick}</p>
-                {attackPick === 'AD' && critToggle}
+                <p className="combat-panel__picker-title">Objetivo del ataque básico</p>
+                {critToggle}
                 <ul className="combat-panel__picker-list">
-                  {targets.map(target => (
+                  {targets.filter(target => !target.defeated).map(target => (
                     <li key={target.id}>
-                      <button type="button" className="combat-panel__picker-item" disabled={saving || busy} onClick={() => void basicAttack(attackPick, target)}>
+                      <button type="button" className="combat-panel__picker-item" disabled={saving || busy} onClick={() => void basicAttack(target)}>
                         {target.image ? <img src={target.image} alt="" width={28} height={28} /> : <span className="combat-panel__picker-fallback" aria-hidden>⚔</span>}
                         <span>{target.name}</span>
                       </button>
                     </li>
                   ))}
                 </ul>
-                <button type="button" className="combat-btn combat-btn--small" disabled={saving || busy} onClick={() => void basicAttack(attackPick, null)}>Sin objetivo</button>
-                <button type="button" className="combat-btn combat-btn--small" onClick={() => { setAttackPick(null); setCrit(false); setIsolated(false); setSelfInArea(false); }}>Cancelar</button>
+                <button type="button" className="combat-btn combat-btn--small" disabled={saving || busy} onClick={() => void basicAttack(null)}>Sin objetivo</button>
+                <button type="button" className="combat-btn combat-btn--small" onClick={() => { setAttackPick(false); setCrit(false); setIsolated(false); setSelfInArea(false); }}>Cancelar</button>
               </div>
             )}
           </section>
@@ -3805,6 +4187,7 @@ export default function CombatAbilityUseSection({
                           </button>
                         )}
                         {trailButton(row)}
+                        {conditionalButton(row)}
                         {showsSelfInArea(row.ability) && selfInAreaToggleFor(row.ability)}
                         {row.ability.mechanics?.empoweredAa?.reduceOnStruck && empoweredAaState(participant.bonuses, row.name).turns ? (
                           <button type="button" className="combat-btn combat-btn--small" disabled={locked} title={`Quita ${row.ability.mechanics.empoweredAa.reduceOnStruck} t. al CD del AA potenciado`} onClick={() => { void reduceEmpoweredStruck(row); }}>
@@ -3845,7 +4228,7 @@ export default function CombatAbilityUseSection({
           {lastUse && <UseResultCard use={lastUse} disabled={saving || busy} onUndo={undoLastUse} />}
           {error && <p className="combat-page__error">{error}</p>}
           {picking && abilityIsPhysical(pickingAbility ?? picking.ability) && hasDamageScaling((pickingAbility ?? picking.ability).damage) && critToggle}
-          {picking && (pickingAbility ?? picking.ability).mechanics?.isolated && isolatedToggle}
+          {picking && (pickingAbility ?? picking.ability).mechanics?.isolated && !(pickingAbility ?? picking.ability).mechanics?.isolated?.singleTarget && isolatedToggle}
           {picking && showsSelfInArea(pickingAbility ?? picking.ability) && selfInAreaToggleFor(pickingAbility ?? picking.ability)}
           {picking && (
             <CombatTargetPicker
@@ -3874,6 +4257,7 @@ export default function CombatAbilityUseSection({
             />
           )}
           {centerPicker}
+          {explosionPicker}
           {chainPicker}
           {infoModal}
         </section>
@@ -4023,6 +4407,7 @@ export default function CombatAbilityUseSection({
                     </button>
                   )}
                   {isAdmin && trailButton(row, 'combat-btn combat-btn--small combat-panel__activate')}
+                  {isAdmin && conditionalButton(row, 'combat-btn combat-btn--small combat-panel__activate')}
                   {showsSelfInArea(row.ability) && selfInAreaToggleFor(row.ability)}
                   {isAdmin && row.ability.mechanics?.empoweredAa?.reduceOnStruck && empoweredAaState(participant.bonuses, row.name).turns ? (
                     <button type="button" className="combat-btn combat-btn--small combat-panel__activate" disabled={locked} title={`Quita ${row.ability.mechanics.empoweredAa.reduceOnStruck} t. al CD del AA potenciado`} onClick={() => { void reduceEmpoweredStruck(row); }}>
@@ -4089,7 +4474,7 @@ export default function CombatAbilityUseSection({
       {error && <p className="combat-page__error">{error}</p>}
 
       {picking && abilityIsPhysical(pickingAbility ?? picking.ability) && hasDamageScaling((pickingAbility ?? picking.ability).damage) && critToggle}
-      {picking && (pickingAbility ?? picking.ability).mechanics?.isolated && isolatedToggle}
+      {picking && (pickingAbility ?? picking.ability).mechanics?.isolated && !(pickingAbility ?? picking.ability).mechanics?.isolated?.singleTarget && isolatedToggle}
       {picking && showsSelfInArea(pickingAbility ?? picking.ability) && selfInAreaToggleFor(pickingAbility ?? picking.ability)}
       {picking && (
         <CombatTargetPicker
@@ -4118,6 +4503,7 @@ export default function CombatAbilityUseSection({
         />
       )}
       {centerPicker}
+      {explosionPicker}
       {chainPicker}
       {infoModal}
     </div>

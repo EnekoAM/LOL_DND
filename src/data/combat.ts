@@ -89,6 +89,8 @@ export type CombatParticipant = {
   vigor?: number;
   /** Movimiento gastado este turno (casillas, como Velocidad). Se borra al empezar su turno. */
   movementUsed?: number;
+  /** Ruptura de control: 1/0 = empez\u00f3 inmovilizado cada uno de sus \u00faltimos turnos. */
+  comboBreaker?: { history?: number[] };
 };
 
 /** Bonus temporal: amount × stacks se suma al total; turns baja al empezar su turno (ausente = hasta quitarlo). */
@@ -182,10 +184,42 @@ function combatHeaders(json: boolean): Record<string, string> {
 }
 
 function readError(body: unknown, fallback: string): string {
-  if (body && typeof body === 'object' && 'error' in body && typeof (body as { error: unknown }).error === 'string') {
-    return (body as { error: string }).error;
+  const message = body && typeof body === 'object' && 'error' in body && typeof (body as { error: unknown }).error === 'string'
+    ? (body as { error: string }).error
+    : fallback;
+  // Solo se llama con la respuesta en error: que se vea el motivo en la consola (muchos sitios lo capturan sin avisar).
+  console.warn(`[combate] La API rechazó el guardado: ${message}`);
+  return message;
+}
+
+/** Estados como los acepta la API: duración entera ≥ 0, valor 1–99 y acumulaciones 1–999 enteras. */
+function cleanCombatEffects(effects: CombatEffect[]): CombatEffect[] {
+  return effects.map(effect => {
+    let next = effect;
+    const duration = Number.isFinite(effect.duration) ? Math.max(0, Math.round(effect.duration)) : 0;
+    if (duration !== effect.duration) next = { ...next, duration };
+    if (typeof effect.value === 'number') {
+      const value = Math.round(effect.value);
+      if (!(value >= 1)) { const { value: _drop, ...rest } = next; next = rest; } else if (value !== effect.value || value > 99) next = { ...next, value: Math.min(99, value) };
+    }
+    if (typeof effect.stacks === 'number') {
+      const stacks = Math.round(effect.stacks);
+      if (!(stacks >= 1)) { const { stacks: _drop, ...rest } = next; next = rest; } else if (stacks !== effect.stacks || stacks > 999) next = { ...next, stacks: Math.min(999, stacks) };
+    }
+    return next;
+  });
+}
+
+/** Participante listo para el PUT: bonus y estados saneados (mismas reglas que el PATCH). */
+function cleanParticipantForSave(participant: CombatParticipant): CombatParticipant {
+  let next = participant;
+  if (participant.bonuses) {
+    const bonuses = cleanCombatBonuses(participant.bonuses);
+    if (bonuses.length) next = { ...next, bonuses };
+    else { const { bonuses: _drop, ...rest } = next; next = rest; }
   }
-  return fallback;
+  if (Array.isArray(participant.effects)) next = { ...next, effects: cleanCombatEffects(participant.effects) };
+  return next;
 }
 
 function normalize(raw: unknown): CombatState {
@@ -225,7 +259,7 @@ export async function saveCombat(state: CombatState): Promise<CombatState> {
         active: state.active,
         round: state.round,
         turnIndex: state.turnIndex,
-        participants: state.participants,
+        participants: state.participants.map(cleanParticipantForSave),
         ...(typeof state.vigorPerMove === 'number' ? { vigorPerMove: state.vigorPerMove } : {}),
       }),
     });
@@ -427,8 +461,38 @@ export async function saveCombatResource(participantId: string, current: number,
   return saveCombatValue('resource', participantId, current, max);
 }
 
+/** Marcadores de combate (sin stat de ficha): amount 0 vale (marcas ocultas, contadores). */
+const MARKER_STATS: readonly string[] = ['armed', 'cooldown', 'charges', 'stacks', 'buff'];
+const MAX_BONUSES = 30;
+
+/**
+ * Deja la lista como la acepta la API (si no, PATCH 400 y no se guarda nada): sin bonus de stat a 0 ni con valores raros,
+ * turnos enteros 1–99 (≤ 0 = caducado), cargas enteras y como mucho 30 (fuera primero las marcas de asistencia más antiguas).
+ */
+export function cleanCombatBonuses(bonuses: CombatBonus[]): CombatBonus[] {
+  let out = bonuses.flatMap((bonus): CombatBonus[] => {
+    if (typeof bonus.amount !== 'number' || !Number.isFinite(bonus.amount)) return [];
+    if (bonus.amount === 0 && !MARKER_STATS.includes(bonus.stat)) return [];
+    let next = bonus;
+    if (Math.abs(next.amount) > 9999) next = { ...next, amount: Math.sign(next.amount) * 9999 };
+    if (next.stat === 'charges' && (!Number.isInteger(next.amount) || next.amount < 0)) next = { ...next, amount: Math.max(0, Math.round(next.amount)) };
+    if (typeof next.turns === 'number') {
+      const turns = Math.round(next.turns);
+      if (!(turns >= 1)) return [];
+      if (turns !== next.turns || turns > 99) next = { ...next, turns: Math.min(99, turns) };
+    }
+    return [next];
+  });
+  while (out.length > MAX_BONUSES) {
+    const hitBy = out.findIndex(bonus => (bonus.source ?? '').startsWith('hitby:'));
+    out = hitBy >= 0 ? out.filter((_, index) => index !== hitBy) : out.slice(out.length - MAX_BONUSES);
+  }
+  return out;
+}
+
 /** Bonus temporales de un participante (sustituye la lista). Admin: cualquiera; User: su player. */
-export async function saveCombatBonuses(participantId: string, bonuses: CombatBonus[]): Promise<CombatState> {
+export async function saveCombatBonuses(participantId: string, rawBonuses: CombatBonus[]): Promise<CombatState> {
+  const bonuses = cleanCombatBonuses(rawBonuses);
   const headers: Record<string, string> = { 'Content-Type': 'application/json', 'X-App-Role': readAppRole() ?? 'user' };
   const identity = readAppIdentity();
   if (identity?.kind === 'player') headers['X-App-Player'] = encodeURIComponent(identity.name);
@@ -484,7 +548,7 @@ export async function saveCombatActions(
     response = await fetch('/api/combat', {
       method: 'PATCH',
       headers,
-      body: JSON.stringify({ op: 'actions', participantId, kind, left, extra }),
+      body: JSON.stringify({ op: 'actions', participantId, kind, left: Math.max(0, Math.round(left)), extra: Math.max(0, Math.round(extra)) }),
     });
   } catch {
     throw new Error(OFFLINE);
@@ -493,6 +557,11 @@ export async function saveCombatActions(
   if (!response.ok) throw new Error(readError(body, `Error ${response.status} al guardar las acciones`));
   return normalize(((body ?? {}) as { combat?: unknown }).combat);
 }
+
+/** Vida / recurso / escudos como los acepta la API: enteros 0–99999. */
+const hpValue = (value: number): number => (Number.isFinite(value) ? Math.min(99999, Math.max(0, Math.round(value))) : 0);
+const cleanHpExtra = (extra?: Record<string, number | undefined>): Record<string, number> =>
+  Object.fromEntries(Object.entries(extra ?? {}).filter(([, value]) => typeof value === 'number').map(([key, value]) => [key, hpValue(value as number)]));
 
 async function saveCombatValue(
   op: 'hp' | 'resource',
@@ -509,7 +578,7 @@ async function saveCombatValue(
     response = await fetch('/api/combat', {
       method: 'PATCH',
       headers,
-      body: JSON.stringify({ op, participantId, current, ...(max === undefined ? {} : { max }), ...extra }),
+      body: JSON.stringify({ op, participantId, current: hpValue(current), ...(max === undefined ? {} : { max: hpValue(max) }), ...cleanHpExtra(extra) }),
     });
   } catch {
     throw new Error(OFFLINE);

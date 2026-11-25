@@ -25,4 +25,4 @@ export function championDamageContext(champion: Champion, extra: StatLine[] = []
 
 /** Champions have no saved ability ranks: start at 1 and offer their defined ranks. */
 export const championAbilityRankCount = (ability: Ability): number =>
-  Math.max(1, ability.damage?.ad?.length ?? 0, ability.damage?.ap?.length ?? 0);
+  Math.max(1, ability.damage?.ad?.length ?? 0, ability.damage?.ap?.length ?? 0, ability.damage?.flat?.length ?? 0);

@@ -26,11 +26,33 @@ export function effectiveResistLine(kind: 'physical' | 'magic', targetName: stri
   const flat = num(physical ? attacker.lethality : attacker.magicPen);
   const afterPct = targetResist * (1 - pct / 100);
   const result = effectiveResist(targetResist, pct, flat);
-  const parts = [`${physical ? 'CA' : 'RM'} efectiva de ${targetName}: ${fmt(round(targetResist))}`];
-  if (pct) parts.push(`×(1−${fmt(pct)}%) = ${fmt(round(afterPct))}`);
-  if (flat) parts.push(`−${fmt(flat)} ${physical ? 'letalidad' : 'pen. mágica'} = ${fmt(round(result))}${afterPct - flat < 0 ? ' (mín. 0)' : ''}`);
-  if (!pct && !flat) parts.push(`sin penetración = ${fmt(round(result))}`);
-  return `${parts.join(' → ')} (con sus reducciones; sin reducción de daño todavía)`;
+  const label = physical ? 'CA' : 'RM';
+  if (!pct && !flat) return `${label} de ${targetName}: ${fmt(round(targetResist))} (sin penetración)`;
+  return `${label} de ${targetName}: ${fmt(round(targetResist))}${pct ? ` ×(1−${fmt(pct)}%)` : ''}${flat ? ` −${fmt(flat)} ${physical ? 'letalidad' : 'pen. mágica'}` : ''} = ${fmt(round(result))}${afterPct - flat < 0 ? ' (mín. 0)' : ''}`;
+}
+
+/**
+ * Una sola línea de consola para la tirada de impacto:
+ * «Impacto vs Xin Zhao: d20 ≥ 12 (CA 11,5) · 20 natural = crítico · si no, crítico con 2.º d20 ≥ 18».
+ * La app no tira el d20: es lo que hay que sacar en la mesa (el crítico se marca a mano).
+ */
+export function defenseLine(kind: 'physical' | 'magic', targetName: string, targetResist: number, attacker: Record<string, unknown>, hitBonus = 0): string {
+  const physical = kind === 'physical';
+  const pct = num(physical ? attacker.armorPenPct : attacker.magicPenPct);
+  const flat = num(physical ? attacker.lethality : attacker.magicPen);
+  const effective = effectiveResist(targetResist, pct, flat);
+  const needed = hitNeeded(Math.max(0, effective - (hitBonus || 0)));
+  const label = physical ? 'CA' : 'RM';
+  const resistText = pct || flat ? `${label} ${fmt(round(targetResist))} → ${fmt(round(effective))} con penetración` : `${label} ${fmt(round(effective))}`;
+  const bonusText = hitBonus ? `, ${hitBonus > 0 ? '+' : ''}${fmt(round(hitBonus))} al impacto` : '';
+  const reach = needed > 20 ? (physical ? ' (solo con 20 natural)' : ' (no llega con un d20)') : '';
+  let crit = '';
+  if (physical) {
+    const faces = num(attacker.critChance);
+    const second = critNeeded(faces);
+    crit = ` · 20 natural = crítico${second === 'auto' ? ' · crítico siempre si impacta' : second !== null ? ` · si no, crítico con 2.º d20 ≥ ${second}` : ''}`;
+  }
+  return `Impacto vs ${targetName}: d20 ≥ ${needed}${reach} (${resistText}${bonusText})${crit}`;
 }
 
 /** Tirada para impactar: d20 ≥ resistencia efectiva (hacia arriba, mínimo 1). */

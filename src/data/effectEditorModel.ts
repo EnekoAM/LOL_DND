@@ -6,7 +6,7 @@ import { LOL_SCALE_KINDS, ruleLolAdAp, type EffectBonusConfig, type EffectRule }
  * Se guarda la misma forma de siempre (EffectBonusConfig): el combate no cambia.
  */
 
-export const FORMULA_KINDS: readonly string[] = ['stat', 'damage', 'heal', 'shield', 'shield-magic', 'shield-physical', 'temp-hp', 'mana', 'attack-speed', 'move-speed', 'effect-counter', 'vigor', 'damage-reduction', 'damage-amp', 'vulnerable', 'burn', 'cost-amp', 'on-hit-buff', 'shield-cut'];
+export const FORMULA_KINDS: readonly string[] = ['stat', 'damage', 'heal', 'shield', 'shield-magic', 'shield-physical', 'temp-hp', 'mana', 'attack-speed', 'move-speed', 'effect-counter', 'vigor', 'damage-reduction', 'damage-amp', 'vulnerable', 'burn', 'poison', 'cost-amp', 'on-hit-buff', 'shield-cut'];
 /** Disparadores con objetivo enemigo (para \u00abSolo si el objetivo es un campe\u00f3n\u00bb). */
 export const TARGET_TRIGGERS: readonly string[] = ['on-hit', 'on-attack', 'on-ability-hit', 'on-ability-damage', 'on-cc', 'on-deal-any', 'on-deal-or-cc', 'energized-max'];
 export const STACK_KINDS: readonly string[] = ['stat', 'attack-speed', 'move-speed'];
@@ -32,7 +32,7 @@ export function ruleFieldApplies(field: RuleKey, rule: Pick<EffectRule, 'trigger
     case 'selfMissingHpScale': return FORMULA_KINDS.includes(kind);
     case 'lifeSteal': case 'healFromDealtPct': case 'missingHpScalePct': case 'pulseEachTurn': case 'critRoll': case 'applyOnHit':
       return kind === 'damage';
-    case 'damageType': return kind === 'damage' || kind === 'burn' || kind === 'on-hit-buff';
+    case 'damageType': return kind === 'damage' || kind === 'burn' || kind === 'poison' || kind === 'on-hit-buff';
     // Dados: da\u00f1o y Bonus de stat (AD / AP del LoL en dados d6).
     case 'dice': case 'lolDice': return kind === 'damage' || kind === 'stat';
     case 'fromDamagePct': case 'fromManaSpentPct': return kind === 'heal' || kind === 'mana';
@@ -66,7 +66,7 @@ export function ruleFieldApplies(field: RuleKey, rule: Pick<EffectRule, 'trigger
     case 'permanent': case 'decays': case 'stackValue': return STACK_KINDS.includes(kind);
     case 'flat': return FORMULA_KINDS.includes(kind) || kind === 'ability-points' || kind === 'defer-damage' || kind === 'link-redirect' || kind === 'link-heal';
     case 'ratios': case 'perLevel': case 'levelFrom': return FORMULA_KINDS.includes(kind);
-    case 'bounceStacks': case 'bounceLeftoverPct': case 'nonChampionFlat': return kind === 'damage';
+    case 'bounceStacks': case 'bounceLeftoverPct': case 'nonChampionFlat': case 'minValue': case 'nonChampionMax': return kind === 'damage';
     case 'ccImmobilizeOnly': return rule.trigger === 'on-cc' || rule.trigger === 'on-cc-taken';
     case 'ccSlowIfMelee': return rule.trigger === 'on-cc';
     case 'championTargetsOnly': return TARGET_TRIGGERS.includes(rule.trigger) || kind === 'damage-amp' || kind === 'vulnerable' || kind === 'link-heal';
@@ -97,7 +97,7 @@ export function lolDiceStatOfRule(rule: Pick<EffectRule, 'kind' | 'stat' | 'dama
 export const ruleFieldVisible = (field: RuleKey, rule: EffectRule): boolean =>
   ruleFieldApplies(field, rule) || hasValue(rule[field]);
 
-const RULE_KEYS: RuleKey[] = ['lolScale', 'lolDice', 'healOverTurns', 'hpBelowPct', 'hpAbovePct', 'takenDamageTypes', 'dealtDamageTypes', 'chainWoundedAlly', 'matchTriggerShield', 'takenFromChampionsOnly', 'targetHpBelowPct', 'lifeSteal', 'healFromDealtPct', 'dice', 'missingHpScalePct', 'selfMissingHpScale', 'largeMonstersOnly', 'epicMonstersOnly', 'championOrEpicOnly', 'cutActiveShields', 'dealItemDamage', 'counterName', 'counterScale', 'consumeCounter', 'eachDamagedTarget', 'basicAttackOnly', 'counterMaxPerLevel', 'excludeBearer', 'pulseEachTurn', 'damageType', 'fromDamagePct', 'fromManaSpentPct', 'vs', 'action', 'slowPct', 'statusName', 'spellShield', 'count', 'stat', 'halfAfterTurns', 'permanent', 'stackValue', 'decays', 'stacksPerTrigger', 'flat', 'ratios', 'perLevel', 'levelFrom', 'auraRange', 'damageTypes', 'ccImmobilizeOnly', 'extendDuration', 'bounceStacks', 'bounceLeftoverPct', 'nonChampionFlat', 'counterOnly', 'championTakedownOnly', 'ccSlowIfMelee', 'championTargetsOnly', 'multiEnemyChampionPct', 'ampSource', 'ampPerTargetBonusHp', 'ampMaxPct', 'outOfCombatTurns', 'critRoll', 'applyOnHit', 'nearbyMax', 'markedEffect', 'markedChampionsMonstersOnly', 'confirmPrompt', 'fromApplierOnly', 'markAs', 'clearEffect', 'linkEffect', 'noDamageTurns', 'noDamageTurnsNonChampion', 'minScaling', 'alternate', 'alternateName', 'pickTargets', 'critDamagePct', 'critCharges', 'critIfCritPct', 'critIfCritTruePct', 'overhealTempHpTurns'];
+const RULE_KEYS: RuleKey[] = ['lolScale', 'lolDice', 'healOverTurns', 'hpBelowPct', 'hpAbovePct', 'takenDamageTypes', 'dealtDamageTypes', 'chainWoundedAlly', 'matchTriggerShield', 'takenFromChampionsOnly', 'targetHpBelowPct', 'lifeSteal', 'healFromDealtPct', 'dice', 'missingHpScalePct', 'selfMissingHpScale', 'largeMonstersOnly', 'epicMonstersOnly', 'championOrEpicOnly', 'cutActiveShields', 'dealItemDamage', 'counterName', 'counterScale', 'consumeCounter', 'eachDamagedTarget', 'basicAttackOnly', 'counterMaxPerLevel', 'excludeBearer', 'pulseEachTurn', 'damageType', 'fromDamagePct', 'fromManaSpentPct', 'vs', 'action', 'slowPct', 'statusName', 'spellShield', 'count', 'stat', 'halfAfterTurns', 'permanent', 'stackValue', 'decays', 'stacksPerTrigger', 'flat', 'ratios', 'perLevel', 'levelFrom', 'auraRange', 'damageTypes', 'ccImmobilizeOnly', 'extendDuration', 'bounceStacks', 'bounceLeftoverPct', 'nonChampionFlat', 'minValue', 'nonChampionMax', 'counterOnly', 'championTakedownOnly', 'ccSlowIfMelee', 'championTargetsOnly', 'multiEnemyChampionPct', 'ampSource', 'ampPerTargetBonusHp', 'ampMaxPct', 'outOfCombatTurns', 'critRoll', 'applyOnHit', 'nearbyMax', 'markedEffect', 'markedChampionsMonstersOnly', 'confirmPrompt', 'fromApplierOnly', 'markAs', 'clearEffect', 'linkEffect', 'noDamageTurns', 'noDamageTurnsNonChampion', 'minScaling', 'alternate', 'alternateName', 'pickTargets', 'critDamagePct', 'critCharges', 'critIfCritPct', 'critIfCritTruePct', 'overhealTempHpTurns'];
 
 /** Al cambiar \u00abCu\u00e1ndo\u00bb o \u00abQu\u00e9\u00bb: se quitan los campos que ya no se usan (lo oculto no se guarda). */
 export function dropUnusedFields(rule: EffectRule): EffectRule {
@@ -282,6 +282,8 @@ export const FIELD_LABEL: Partial<Record<RuleKey, string>> = {
   bounceStacks: 'Rebota a enemigos adicionales (cargas)',
   bounceLeftoverPct: '+% al principal por carga sobrante',
   nonChampionFlat: 'Fijo contra no campeones',
+  minValue: 'Da\u00f1o m\u00ednimo por golpe',
+  nonChampionMax: 'Tope contra no campeones',
   extendDuration: 'Reaplicar suma la duraci\u00f3n',
   decays: 'Decae durante la duración',
   stacksPerTrigger: 'Cargas por activación',

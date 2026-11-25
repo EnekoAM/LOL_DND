@@ -6,20 +6,29 @@ import type { CombatBonus, CombatParticipant } from '../../data/combat';
  * como atacante) y baja 1 (tickCombatTrackers); a 0 se quita. Reaplicar el mismo efecto del mismo portador renueva (no se acumula).
  */
 export const BURN_PREFIX = 'burn:';
+/** Venenos (reglas «Veneno»): mismo mecanismo que la quemadura, source poison:<efecto>:<portador>|<tipo>. */
+export const POISON_PREFIX = 'poison:';
 export type BurnType = 'physical' | 'magic' | 'true';
-export type BurnTick = { label: string; amount: number; attackerId?: string; type: BurnType; left: number };
+export type BurnTick = { label: string; amount: number; attackerId?: string; type: BurnType; left: number; poison?: boolean };
 
 const WORD: Record<BurnType, string> = { physical: 'f\u00edsico', magic: 'm\u00e1gico', true: 'verdadero' };
 export const burnWord = (type: BurnType): string => WORD[type];
 
-export const burnSource = (base: string, attackerId: string, type: BurnType): string => {
+export const burnSource = (base: string, attackerId: string, type: BurnType, poison = false): string => {
+  const prefix = poison ? POISON_PREFIX : BURN_PREFIX;
   const tail = `:${attackerId}|${type}`;
-  return `${BURN_PREFIX}${base.slice(0, Math.max(1, 80 - BURN_PREFIX.length - tail.length))}${tail}`;
+  return `${prefix}${base.slice(0, Math.max(1, 80 - prefix.length - tail.length))}${tail}`;
 };
-export const isBurn = (bonus: CombatBonus): boolean => bonus.stat === 'buff' && (bonus.source ?? '').startsWith(BURN_PREFIX);
+/** Daño en el tiempo de reglas: quemadura o veneno. */
+export const isBurn = (bonus: CombatBonus): boolean => bonus.stat === 'buff' && ((bonus.source ?? '').startsWith(BURN_PREFIX) || (bonus.source ?? '').startsWith(POISON_PREFIX));
+export const isPoison = (bonus: CombatBonus): boolean => bonus.stat === 'buff' && (bonus.source ?? '').startsWith(POISON_PREFIX);
+/** ¿Tiene algún veneno activo? (para condiciones «si está envenenado»). */
+export const isPoisoned = (participant: Pick<CombatParticipant, 'bonuses'> | undefined): boolean =>
+  (participant?.bonuses ?? []).some(bonus => isPoison(bonus) && (typeof bonus.turns !== 'number' || bonus.turns > 0));
 
 export function parseBurn(bonus: CombatBonus): { attackerId?: string; type: BurnType } {
-  const rest = (bonus.source ?? '').slice(BURN_PREFIX.length);
+  const src = bonus.source ?? '';
+  const rest = src.slice(src.startsWith(POISON_PREFIX) ? POISON_PREFIX.length : BURN_PREFIX.length);
   const bar = rest.lastIndexOf('|');
   const head = bar >= 0 ? rest.slice(0, bar) : rest;
   const raw = bar >= 0 ? rest.slice(bar + 1) : 'magic';
@@ -32,7 +41,7 @@ export function parseBurn(bonus: CombatBonus): { attackerId?: string; type: Burn
 export function burnTicks(before: CombatParticipant | undefined): BurnTick[] {
   return (before?.bonuses ?? [])
     .filter(bonus => isBurn(bonus) && typeof bonus.turns === 'number' && bonus.turns > 0 && bonus.amount > 0)
-    .map(bonus => ({ label: bonus.label ?? 'Quemadura', amount: bonus.amount, ...parseBurn(bonus), left: (bonus.turns as number) - 1 }));
+    .map(bonus => ({ label: bonus.label ?? (isPoison(bonus) ? 'Veneno' : 'Quemadura'), amount: bonus.amount, ...parseBurn(bonus), left: (bonus.turns as number) - 1, ...(isPoison(bonus) ? { poison: true } : {}) }));
 }
 
 /**
@@ -66,5 +75,5 @@ export function deferTicks(before: CombatParticipant | undefined, after: CombatP
 /** Texto del chip: \u00abQuemadura Inflamar (de Ahri): 1 m\u00e1gico al empezar su turno \u00b7 1 t.\u00bb. */
 export function burnText(bonus: CombatBonus): string {
   const { type } = parseBurn(bonus);
-  return `Quemadura ${bonus.label ?? ''}: ${bonus.amount} ${WORD[type]} al empezar su turno${typeof bonus.turns === 'number' ? ` \u00b7 ${bonus.turns} t.` : ''}`;
+  return `${isPoison(bonus) ? 'Veneno' : 'Quemadura'} ${bonus.label ?? ''}: ${bonus.amount} ${WORD[type]} al empezar su turno${typeof bonus.turns === 'number' ? ` \u00b7 ${bonus.turns} t.` : ''}`;
 }

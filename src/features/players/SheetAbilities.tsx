@@ -23,7 +23,6 @@ import {
 import { findAbilityRef, type Ability } from '../../data/champions';
 import {
   PLAYER_ABILITY_SLOTS,
-  basicAttackEntries,
   type Player,
   type PlayerAbilitySlot,
 } from '../../data/players';
@@ -100,7 +99,6 @@ const SheetAbilities = ({ player, level, saving, error, onSelectAbility, onAbili
       setDamageRoll({ ability, rank, result: null, error: caught instanceof Error ? caught.message : 'No se pudo tirar el daño' });
     }
   };
-  const basicAttack = basicAttackEntries(player.basicAttack);
   const pickingEntry = PLAYER_ABILITY_SLOTS.find(entry => entry.slot === picking) ?? null;
   // Se recalcula en el cliente por si el nivel del grupo cambió tras cargar los players.
   // Puntos extra de su equipo (Eternidad al m\u00e1ximo de cargas): mismos que calcula el servidor.
@@ -142,20 +140,14 @@ const SheetAbilities = ({ player, level, saving, error, onSelectAbility, onAbili
       <section className="sheet-panel">
         <div className="sheet-panel__title">Auto-ataques</div>
         <div className="spell-grid spell-grid--auto">
-          {basicAttack.length > 0 ? (
-            basicAttack.map((entry, index) => (
-              <SpellCard
-                key={entry.type + '-' + index}
-                tone="auto"
-                seal="AA"
-                type={entry.type === 'AP' ? 'Daño mágico' : 'Daño físico'}
-                name={`Ataque básico ${entry.type}`}
-                ranks={autoRanks}
-              />
-            ))
-          ) : (
-            <div className="spell-grid__empty">Sin ataque básico definido</div>
-          )}
+          <SpellCard
+            tone="auto"
+            seal="AA"
+            type="Daño físico"
+            name="Ataque básico"
+            note="AD total"
+            ranks={autoRanks}
+          />
         </div>
       </section>
 

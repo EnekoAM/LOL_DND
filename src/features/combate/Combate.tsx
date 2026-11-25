@@ -2,7 +2,9 @@ import { logCombat } from './combatConsole';
 import { askCombatPick } from './combatPrompt';
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { innatePlan, tickInnateCooldowns } from './innateShield';
-import { partyLevel, subscribeParty } from '../../data/party';
+import { partyComboBreaker, partyLevel, subscribeParty } from '../../data/party';
+import { comboBreakerStep, isCcEffectName, isCcImmune, rollTenacity, withoutComboBreaker, type ComboBreakerTrigger, type TenacityRoll } from './comboBreaker';
+import ComboBreakerSettingsForm from './ComboBreakerSettings';
 import { useAppRole, useMyPlayerName } from '../../data/appRoleContext';
 import { canSeeHp, participantHp, participantHpPools, type DamageAmount, type DamageApplyOpts, type TargetDamage } from './combatHp';
 import { useNamedEffectDescriptions } from '../../data/namedEffectDescriptions';
@@ -11,6 +13,7 @@ import { alwaysStatusEffects, combatExtraLines, setCombatRoster, hasVigorItem, p
 import { participantItems } from './itemCombatHooks';
 import { incomingCritReduction, afterDamageTaken, fireCcEffects, fireCcTakenEffects, fireTakedownEffects, HIT_BY_PREFIX, isImmobilizingEffectName, vulnerablePct, cinderbloomCrit, expiredPendingByPrefix, firePendingHalfShields, firePendingItemDamage, pendingDamageMeta, fireDealtDamageEffects, fireReactiveItemEffects, grievousCutPct, isShieldCutSource, shieldCutPct, incomingDamageReductionPct, incomingDeferPlan, linkPlans, type LinkPlan, itemDamageAmpPct, damageAmpRules } from './itemCombatHooks';
 import { participantAbilities } from './abilityRules';
+import { takedownRecastGrants } from '../../data/abilityMechanics';
 import CombatTargetPicker from './CombatTargetPicker';
 import CombatPromptHost from './CombatPromptHost';
 import CombatHitCheck from './CombatHitCheck';
@@ -187,6 +190,10 @@ export default function Combate() {
   const [linkPending, setLinkPending] = useState<LinkPending[]>([]);
   const [linkMiss, setLinkMiss] = useState<{ targetId: string; amount: string; type: 'physical' | 'magic' } | null>(null);
   const [showNotes, setShowNotes] = useState(false);
+  /** Combo Breaker: avisos de esta sesi\u00f3n (con Deshacer) y ajustes del grupo. */
+  const [comboNotices, setComboNotices] = useState<{ id: string; text: string; undo?: () => Promise<void> }[]>([]);
+  const [showComboSettings, setShowComboSettings] = useState(false);
+  const comboSettings = useSyncExternalStore(subscribeParty, partyComboBreaker);
 
   const reload = useCallback(async () => {
     try {
@@ -247,6 +254,7 @@ export default function Combate() {
     if (!prev) return null;
     let amount = typeof amountIn === 'function' ? amountIn(prev.current) : amountIn;
     if (!(amount > 0)) return null;
+    const sent = amount;
     // Da\u00f1o antes de mitigaci\u00f3n: sin las reducciones del objetivo (Petricita, Placas, Resiliencia, Duro), con las amplificaciones del atacante.
     let preMitigation = amount;
     const redirectId = redirectDamageTargetId(target, stateRef.current.participants, opts?.redirected === true);
@@ -471,6 +479,8 @@ export default function Combate() {
       before: prev.current,
       after: next.actualHp,
       absorbed: (prev.shield - next.escudo) + (prev.physicalShield - next.escudoFisico) + (prev.magicShield - next.escudoMagico) + (prev.tempHp - next.vidaTemporal),
+      sent,
+      taken: Math.floor(amount) + deferredStored,
       undo: async () => { await save(prev.current, prev.tempHp, prev.shield, prev.physicalShield, prev.magicShield); await restoreGrants(); await restoreDefer(); for (const undoLink of linkUndos) await undoLink(); },
     };
     // \u00abCura % del da\u00f1o del aliado vinculado\u00bb (Sacrificio): el portador se cura del da\u00f1o (tras mitigaciones) que su vinculado hace.
@@ -938,6 +948,20 @@ export default function Combate() {
           setState(saved);
           setTrackerBump(n => n + 1);
         }
+        // Recast / reuso «al matar o asistir» de sus habilidades (la marca de asistencia dura 2 turnos desde su daño).
+        const latest = stateRef.current.participants.find(p => p.id === id);
+        if (latest && !latest.defeated) {
+          const victim = stateRef.current.participants.find(p => p.id === victimId);
+          const championVictim = victim?.kind === 'champion' || victim?.kind === 'player';
+          const grant = takedownRecastGrants(latest.bonuses ?? [], participantAbilities(latest, partyLevel()), championVictim, newBonusId);
+          if (grant.log.length) {
+            const saved = await saveCombatBonuses(latest.id, grant.bonuses);
+            stateRef.current = saved;
+            setState(saved);
+            setTrackerBump(n => n + 1);
+            logCombat({ title: `Asistencia · ${latest.name}`, actor: latest.name, lines: [...grant.log, 'Se puede quitar desde sus bonus si no correspondía.'] });
+          }
+        }
       } catch (err) {
         setError(err instanceof Error ? err.message : 'No se pudieron aplicar las reglas \u00abAl matar / asistir\u00bb (asistencia)');
       }
@@ -1020,8 +1044,20 @@ export default function Combate() {
     }
   };
 
+  /** Combo Breaker: quita de ids a quien tiene \u00abInmune a CC\u00bb si el estado es un control (y lo apunta en el log). */
+  const dropCcImmune = (ids: Set<string>, input: SourcedEffectInput): void => {
+    if (input.restore || !isCcEffectName(input.name)) return;
+    const immune: string[] = [];
+    for (const id of [...ids]) {
+      const who = stateRef.current.participants.find(entry => entry.id === id);
+      if (who && isCcImmune(who)) { ids.delete(id); immune.push(who.name); }
+    }
+    if (immune.length) logCombat({ title: 'Ruptura de control', lines: [`${immune.join(', ')}: inmune a CC \u2192 ignora \u00ab${input.name}\u00bb`] });
+  };
+
   const applySourcedToMany = (targetIds: string[] | string, input: SourcedEffectInput, bearerId?: string): Promise<void> | undefined => {
     const ids = new Set(Array.isArray(targetIds) ? targetIds : [targetIds]);
+    dropCcImmune(ids, input);
     const base = stateRef.current.participants;
     if (!base.some(entry => ids.has(entry.id))) return;
     const applierId = bearerId ?? sourceBearerId(input.source);
@@ -1451,7 +1487,7 @@ export default function Combate() {
       } catch (err) {
         line = `${tick.label}: error (${err instanceof Error ? err.message : 'da\u00f1o'})`;
       }
-      logCombat({ title: `Quemadura \u00b7 ${who.name}`, actor: attacker?.name ?? '', lines: [line] });
+      logCombat({ title: `${tick.poison ? 'Veneno' : 'Quemadura'} \u00b7 ${who.name}`, actor: attacker?.name ?? '', lines: [line] });
     }
   };
 
@@ -1559,7 +1595,17 @@ export default function Combate() {
     }
     const target = ordered[turnIndex];
     const targetId = target?.id;
-    const participants = state.participants.map(p => (p.id === targetId ? tickInnateCooldowns(tickCombatTrackers(tickEffectsFor(p))) : p));
+    const ticked = state.participants.map(p => (p.id === targetId ? tickInnateCooldowns(tickCombatTrackers(tickEffectsFor(p))) : p));
+    // Ruptura de control: al empezar su turno se apunta si empez\u00f3 inmovilizado; si salta, sale ya limpio de CC e inmune.
+    const comboBefore = state.participants.find(p => p.id === targetId);
+    const comboTicked = ticked.find(p => p.id === targetId);
+    const combo = isAdmin && comboBefore && comboTicked ? comboBreakerStep(comboBefore, comboTicked, comboSettings) : null;
+    // Tenacidad: por cada CC que le quede, 1d100 \u2264 tenacidad total (%) \u2192 se lo quita.
+    const afterCombo = combo ? combo.participant : comboTicked;
+    const tenacityPct = isAdmin && comboBefore && afterCombo ? Number(participantContext(comboBefore, partyLevel())?.ctx.stats.tenacityPct ?? 0) || 0 : 0;
+    const tenacity = afterCombo && tenacityPct > 0 ? rollTenacity(afterCombo, tenacityPct) : null;
+    const finalTarget = tenacity ? tenacity.participant : afterCombo;
+    const participants = ticked.map(p => (p.id === targetId && finalTarget ? finalTarget : p.defeated ? withoutComboBreaker(p) : p));
     const beforeTarget = state.participants.find(p => p.id === targetId);
     const afterTarget = participants.find(p => p.id === targetId);
     const expiredHeals = expiredPendingByPrefix(beforeTarget?.bonuses, afterTarget?.bonuses, 'pending:').filter(bonus => !(bonus.source ?? '').startsWith('pending-dmg:') && !(bonus.source ?? '').startsWith('pending-half:'));
@@ -1578,6 +1624,8 @@ export default function Combate() {
     const idx = sorted.findIndex(p => p.id === targetId);
     if (target) tickPlayerTrackers(target);
     void persist({ ...stateRef.current, active: true, round, turnIndex: idx >= 0 ? idx : 0, participants: sorted })
+      .then(() => (targetId && combo?.trigger && comboBefore ? fireComboBreaker(comboBefore, combo.trigger) : undefined))
+      .then(() => (targetId && tenacity?.rolls.length ? reportTenacity(targetId, tenacityPct, tenacity.rolls) : undefined))
       .then(() => (targetId && expiredShields.length ? removeExpiredShields(targetId, expiredShields) : undefined))
       .then(() => (targetId && expiredHeals.length ? firePendingHeals(targetId, expiredHeals) : undefined))
       .then(() => (targetId && expiredTemp.length ? removeExpiredTempHp(targetId, expiredTemp) : undefined))
@@ -1615,6 +1663,50 @@ export default function Combate() {
         // Sus CD ya han bajado: lo que est\u00e9 listo ("Cuando est\u00e9 disponible") se pone ahora.
         await fireReadyEffects([targetId], 'when-ready');
       });
+  };
+
+  /** Tenacidad: registro de las tiradas y, si quit\u00f3 algo, aviso con Deshacer (vuelven esos controles). */
+  const reportTenacity = (participantId: string, pct: number, rolls: TenacityRoll[]) => {
+    const who = stateRef.current.participants.find(p => p.id === participantId);
+    const name = who?.name ?? 'Participante';
+    const lines = rolls.map(entry => `\u00ab${entry.effect.name}\u00bb: 1d100 = ${entry.roll} vs ${pct}% \u2192 ${entry.removed ? 'se lo quita' : 'sigue'}`);
+    logCombat({ title: `Tenacidad ${pct}%`, actor: name, lines });
+    const removed = rolls.filter(entry => entry.removed).map(entry => entry.effect);
+    if (!removed.length) return;
+    const undo = async () => {
+      const now = stateRef.current.participants.find(p => p.id === participantId);
+      if (!now) return;
+      const back = removed.filter(effect => !now.effects.some(fx => fx.id === effect.id));
+      await updateOne(participantId, { effects: [...now.effects, ...back] });
+      logCombat({ title: 'Tenacidad (deshecha)', actor: name, lines: [`Vuelven: ${back.map(effect => effect.name).join(', ') || '\u2014'}`] });
+    };
+    setComboNotices(list => [...list, { id: newId(), text: `${name}: tenacidad ${pct}% \u2014 se quita ${removed.map(effect => effect.name).join(', ')} (${rolls.filter(entry => entry.removed).map(entry => `d100 ${entry.roll}`).join(', ')})`, undo }]);
+  };
+
+  /** Ruptura de control: aviso con Deshacer (vuelven los controles y el historial). */
+  const fireComboBreaker = async (before: CombatParticipant, trigger: ComboBreakerTrigger) => {
+    const who = stateRef.current.participants.find(p => p.id === before.id);
+    if (!who) return;
+    const lines = [
+      `Inmovilizado ${trigger.hits} de sus \u00faltimos ${trigger.window} turnos \u2192 Ruptura de control`,
+      trigger.removed.length ? `Se limpia de: ${trigger.removed.join(', ')}` : 'No ten\u00eda controles que limpiar',
+      trigger.immuneTurns > 0 ? `Inmune a CC ${trigger.immuneTurns} turno${trigger.immuneTurns === 1 ? '' : 's'}` : 'Sin inmunidad (0 turnos)',
+    ];
+    logCombat({ title: 'Ruptura de control', actor: who.name, lines });
+    const id = newId();
+    const undo = async () => {
+      const now = stateRef.current.participants.find(p => p.id === before.id);
+      if (now) {
+        const restored = before.effects.map(effect => {
+          const current = now.effects.find(fx => fx.id === effect.id);
+          return current ?? { ...effect, duration: Math.max(0, effect.duration - 1) };
+        }).filter(effect => effect.duration > 0);
+        const others = now.effects.filter(fx => !before.effects.some(b => b.id === fx.id) && !(fx.source ?? '').startsWith('combo:'));
+        await updateOne(before.id, { effects: [...restored, ...others], comboBreaker: before.comboBreaker });
+      }
+      logCombat({ title: 'Ruptura de control (deshecha)', actor: who.name, lines: ['Controles e historial como antes'] });
+    };
+    setComboNotices(list => [...list, { id, text: `${who.name}: Ruptura de control \u2014 limpio de CC${trigger.removed.length ? ` (${trigger.removed.join(', ')})` : ''}${trigger.immuneTurns > 0 ? ` e inmune ${trigger.immuneTurns} t.` : ''}`, undo }]);
   };
 
   /**
@@ -1744,6 +1836,10 @@ export default function Combate() {
     const duration = Math.max(1, Number.parseInt(effectDur[participantId] ?? '2', 10) || 1);
     const participant = state.participants.find(p => p.id === participantId);
     if (!participant) return;
+    if (isCcImmune(participant) && isCcEffectName(name)) {
+      setError(`${participant.name} es inmune a CC (Ruptura de control): no se le puede poner \u00ab${name}\u00bb. Quita antes \u00abInmune a CC\u00bb si quieres forzarlo.`);
+      return;
+    }
     const effect: CombatEffect = { id: newId(), name, duration };
     const rawVal = Number.parseInt(effectValue[participantId] ?? '', 10);
     if (effectNeedsValue(name) && Number.isInteger(rawVal) && rawVal >= 1) effect.value = rawVal;
@@ -1853,6 +1949,7 @@ export default function Combate() {
           onApplySourcedEffect={(targetIds, input: SourcedEffectInput) => {
             // Uno o varios objetivos (área): todos en un solo guardado, sobre el último estado.
             const ids = new Set(Array.isArray(targetIds) ? targetIds : [targetIds]);
+            dropCcImmune(ids, input);
             const base = stateRef.current.participants;
             if (!base.some(entry => ids.has(entry.id))) return;
             const participants = base.map(entry => (ids.has(entry.id) ? applySourcedEffect(entry, input) : entry));
@@ -1902,6 +1999,11 @@ export default function Combate() {
               🛡 Fallo a vinculado
             </button>
           )}
+          {isAdmin && (
+            <button type="button" className={cx('combat-btn', showComboSettings && 'combat-btn--gold')} title={`Ruptura de control (siempre activa): ${comboSettings.requiredTurns} de ${comboSettings.windowTurns} turnos inmovilizado \u2192 limpia CC e inmune ${comboSettings.immuneTurns} t.`} onClick={() => setShowComboSettings(on => !on)}>
+              {'\u26D3'} Ruptura de control
+            </button>
+          )}
           <button type="button" className={cx('combat-btn', showNotes && 'combat-btn--gold')} title="Notas públicas del combate (toda la party)" onClick={() => setShowNotes(on => !on)}>
             📝 Notas
           </button>
@@ -1926,17 +2028,31 @@ export default function Combate() {
         <CombatHitCheck participants={state.participants} level={level} effectData={effectData} onClose={() => setShowHitCheck(false)} />
       )}
       {showNotes && <CombatNotes onClose={() => setShowNotes(false)} />}
+      {isAdmin && showComboSettings && <ComboBreakerSettingsForm value={comboSettings} onClose={() => setShowComboSettings(false)} />}
+      {isAdmin && comboNotices.length > 0 && (
+        <div role="status" aria-live="polite" style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem', margin: '0.5rem 0', padding: '0.5rem 0.75rem', border: '1px solid #c8aa6e', borderRadius: '6px', background: 'rgba(200, 170, 110, 0.12)' }}>
+          {comboNotices.map(item => (
+            <div key={item.id} style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', alignItems: 'center' }}>
+              <strong>{'\u26D3'} {item.text}</strong>
+              {item.undo && (
+                <button type="button" className="combat-btn combat-btn--small" disabled={saving} onClick={() => { const undo = item.undo; setComboNotices(list => list.filter(entry => entry.id !== item.id)); void undo?.().catch(err => setError(err instanceof Error ? err.message : 'No se pudo deshacer')); }}>Deshacer</button>
+              )}
+              <button type="button" className="combat-btn combat-btn--small" onClick={() => setComboNotices(list => list.filter(entry => entry.id !== item.id))}>OK</button>
+            </div>
+          ))}
+        </div>
+      )}
       {isAdmin && linkMiss && (
         <div className="combat-page__hint" role="group" aria-label="Fallo sobre un aliado vinculado" style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', alignItems: 'center' }}>
           <span>Fallo sobre</span>
           <select value={linkMiss.targetId} onChange={e => setLinkMiss({ ...linkMiss, targetId: e.target.value })}>
             {state.participants.filter(p => (p.effects ?? []).some(fx => fx.duration > 0 && (fx.source ?? '').startsWith('link:'))).map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
           </select>
-          <span>da\u00f1o (antes de los dados)</span>
+          <span>daño (antes de los dados)</span>
           <input type="number" min={1} step={1} style={{ width: '5rem' }} value={linkMiss.amount} onChange={e => setLinkMiss({ ...linkMiss, amount: e.target.value })} />
           <select value={linkMiss.type} onChange={e => setLinkMiss({ ...linkMiss, type: e.target.value === 'magic' ? 'magic' : 'physical' })}>
-            <option value="physical">F\u00edsico</option>
-            <option value="magic">M\u00e1gico</option>
+            <option value="physical">Físico</option>
+            <option value="magic">Mágico</option>
           </select>
           <button type="button" className="combat-btn combat-btn--gold" disabled={!linkMiss.targetId || !(Number(linkMiss.amount) > 0)} onClick={() => { linkMissRedirect(linkMiss.targetId, Math.round(Number(linkMiss.amount)), linkMiss.type); setLinkMiss(null); }}>Redirigir al portador</button>
           <button type="button" className="combat-btn" onClick={() => setLinkMiss(null)}>Cancelar</button>
@@ -1946,7 +2062,7 @@ export default function Combate() {
         <div role="status" aria-live="polite" style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem', margin: '0.5rem 0', padding: '0.5rem 0.75rem', border: '1px solid #c8aa6e', borderRadius: '6px', background: 'rgba(200, 170, 110, 0.12)' }}>
           {linkPending.map(item => (
             <div key={item.id} style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', alignItems: 'center' }}>
-              <strong>\u26A0 {item.notice}</strong>
+              <strong>{'\u26A0'} {item.notice}</strong>
               <span>(de {item.allyName})</span>
               <button type="button" className="combat-btn combat-btn--gold combat-btn--small" onClick={() => { void resolveLinkPending(item, true); }}>Entra: aplicar {item.share}</button>
               <button type="button" className="combat-btn combat-btn--small" onClick={() => { void resolveLinkPending(item, false); }}>No entra</button>

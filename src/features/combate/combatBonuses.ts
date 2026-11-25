@@ -1,7 +1,7 @@
 import type { CombatBonus, CombatParticipant } from '../../data/combat';
 import { findItem, type Item, type PassiveTrigger } from '../../data/items';
 import { damageTargets, type TargetDamageFn } from './combatHp';
-import { burnText, isBurn, isDeferred } from './burns';
+import { burnText, isBurn, isDeferred, isPoison } from './burns';
 import type { ResultChip } from './combatResult';
 import { emptyStatLine, STAT_COLUMNS, formatStat, type StatKey, type StatLine } from '../calculos/statLine';
 import { withLolStatBonus } from '../../data/lolStatBonus';
@@ -37,7 +37,7 @@ export const chargesText = (name: string, left: number, max: number, recharge?: 
 
 /** "+0,3 Letalidad ×2 · 2 t." */
 export function formatBonus(bonus: CombatBonus): string {
-  if (isBurn(bonus)) return `\u{1F525} ${burnText(bonus)}`;
+  if (isBurn(bonus)) return `${isPoison(bonus) ? '\u2620\uFE0F' : '\u{1F525}'} ${burnText(bonus)}`;
   if (isDeferred(bonus)) return `\u23F3 ${bonus.label ?? 'Da\u00f1o diferido'}: ${bonus.amount} verdadero por recibir${typeof bonus.turns === 'number' ? ` \u00b7 ${bonus.turns} t.` : ''}`;
   // Marcadores de efectos con nombre: «Hoja encantada armada · 5 t.», «CD Hoja encantada · 1 t.».
   if (bonus.stat === 'armed') return `${bonus.label ?? 'Efecto'} armada (siguiente AA)${typeof bonus.turns === 'number' ? ` · ${bonus.turns} t.` : ''}`;
@@ -48,6 +48,7 @@ export function formatBonus(bonus: CombatBonus): string {
   if (bonus.stat === 'buff' && bonus.source?.startsWith('onhitbuff:')) return `${bonus.label ?? 'Da\u00f1o extra'}: +${bonus.amount} en los AA${typeof bonus.turns === 'number' ? ` \u00b7 ${bonus.turns} t.` : ''}`;
   if (bonus.stat === 'buff' && bonus.source?.startsWith('shield:')) return `Escudo ${bonus.label ?? ''} ${bonus.amount}${typeof bonus.turns === 'number' ? ` · ${bonus.turns} t.` : ''}`;
   if (bonus.stat === 'buff' && bonus.source?.startsWith('recast:')) return `Recast ${bonus.label ?? ''} ×${bonus.amount}${typeof bonus.turns === 'number' ? ` · ${bonus.turns} t.` : ' · hasta usarlo'}`;
+  if (bonus.stat === 'buff' && bonus.source?.startsWith('reuse:')) return `Reuso ${bonus.label ?? ''} ×${bonus.amount} (paga maná, no gasta habilidad)${typeof bonus.turns === 'number' ? ` · ${bonus.turns} t.` : ' · hasta usarlo'}`;
   if (bonus.source?.startsWith('evolve:')) return `Evolución «${bonus.label ?? ''}» (permanente)`;
   if (bonus.source?.startsWith('armedAa:')) return `${bonus.label ?? 'AA armado'} armado`;
   if (bonus.source?.startsWith('costStacks:')) return `Acumulaciones de coste «${bonus.label ?? ''}» ×${bonus.amount}${typeof bonus.turns === 'number' ? ` · ${bonus.turns} t.` : ''}`;
@@ -135,7 +136,8 @@ export function passiveDamagePct(items: Item[], trigger: PassiveTrigger): { pct:
 
 /** note: texto antiguo; chips: en pantalla; log: desarrollo para la consola. */
 /** dealt: daño hecho por las pasivas (para el omnivampirismo del portador). */
-export type PassiveResult = { note: string; undo?: () => Promise<void>; chips?: ResultChip[]; log?: string[]; dealt?: number };
+/** bonuses: bonus del portador tal y como han quedado guardados (para que lo que venga despu\u00e9s no guarde una copia vieja). */
+export type PassiveResult = { note: string; undo?: () => Promise<void>; chips?: ResultChip[]; log?: string[]; dealt?: number; bonuses?: CombatBonus[] };
 
 /**
  * Salta las pasivas de los ítems con este disparador: bonus (acumulable) al usuario y daño % vida actual
@@ -198,6 +200,7 @@ export async function firePassives(options: {
     log,
     note: notes.length ? ` · ${notes.join(' · ')}` : '',
     ...(dealtTotal > 0 ? { dealt: dealtTotal } : {}),
+    bonuses: next ?? prev,
     undo: undos.length ? async () => { for (const undo of [...undos].reverse()) await undo(); } : undefined,
   };
 }

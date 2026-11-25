@@ -8,11 +8,17 @@ export type AbilityKey = 'P' | 'Q' | 'W' | 'E' | 'R';
 
 export type DamageScalingSource = 'total' | 'bonus';
 
-/** Origen del AD que escala el % de vida extra. itemDiceAvg = suma de la media de dados de AD de ítems. */
-export type HpAdScalingSource = 'total' | 'bonus' | 'itemDiceAvg';
+/**
+ * Origen del AD que escala el % de vida extra (siempre la TIRADA de los dados, salvo itemDiceAvg).
+ * hitRoll = la tirada de AD del golpe que lo activa (p. ej. el AA o la habilidad que pone la 3.ª carga).
+ * itemDiceAvg = suma de la media de dados de AD de ítems (antiguo).
+ */
+export type HpAdScalingSource = 'total' | 'bonus' | 'itemDiceAvg' | 'hitRoll';
 
 export type AbilityDamage = {
   type?: string;
+  /** Daño base plano por rango (sin escalado), se suma a los escalados. */
+  flat?: number[];
   /** Escalado de AP por nivel de habilidad (0.3 = 30%). */
   ap?: number[];
   ad?: number[];
@@ -31,8 +37,10 @@ export type AbilityDamage = {
   hpAdPer100?: number;
   /** AD por el que se reparte hpAdPer100. Ausente = 100. */
   hpAdPer?: number;
-  /** Ausente = AD bonus. itemDiceAvg = media de dados de AD del equipo. */
+  /** Ausente = AD bonus. itemDiceAvg = media de dados de AD del equipo. hitRoll = tirada de AD del golpe que lo activa. */
   hpAdSource?: HpAdScalingSource;
+  /** Tope del daño de % de vida contra no campeones (NPC, monstruo…), en números del proyecto (300 LoL = 30). */
+  hpCapNonChampion?: number;
 };
 
 export type AbilityEffect = {
@@ -89,6 +97,8 @@ export type AbilityVariant = {
   effectName?: string;
   /** Área de esta fase (si falta, hereda la de la base). */
   area?: AreaPattern;
+  /** Esta fase no pone ningún efecto (quita el de la base): p. ej. el recast de Paranoia. */
+  noEffect?: boolean;
   /** Umbral de cargas (de otra habilidad) para poder elegir esta fase. consume false = no las gasta. */
   requiresStacks?: { from: string; count: number; consume?: boolean };
   /** Daño extra por cargas permanentes en esta fase (sustituye el de la base si está). */
@@ -208,8 +218,16 @@ const foldName = (name: string): string =>
 let abilitiesByName = new Map<string, AbilityRef>();
 let abilitiesByFold = new Map<string, AbilityRef>();
 
+/** Clave de orden: sin mayúsculas, tildes, apóstrofos ni signos (Bel'Veth = BelVeth, Dr. Mundo = DrMundo). */
+const championSortKey = (name: string): string => name.normalize('NFD').replace(/\p{M}/gu, '').replace(/[^\p{L}\p{N}]+/gu, '').toLowerCase();
+
+/** Orden alfabético por nombre (la BD no tiene campo de orden y devuelve los campeones por orden de inserción). */
+export function sortChampionsByName<T extends { champion: string }>(list: readonly T[]): T[] {
+  return [...list].sort((a, b) => championSortKey(a.champion).localeCompare(championSortKey(b.champion), 'es') || a.champion.localeCompare(b.champion, 'es'));
+}
+
 export function hydrateChampions(champions: Champion[]): void {
-  CHAMPIONS = champions;
+  CHAMPIONS = sortChampionsByName(champions);
   CHAMPION_REGIONS = [...new Set(champions.map(c => c.region).filter(Boolean))].sort();
   abilitiesByName = new Map();
   abilitiesByFold = new Map();

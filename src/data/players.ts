@@ -91,27 +91,14 @@ export type PlayerAumento = {
   level?: number;
 };
 
+/** Dato antiguo: todos los ataques básicos usan el AD (daño físico); la app ya no lo lee. */
 export type BasicAttackEntry = { type: string; scaling: number[] };
-/** Un tipo (formato antiguo) o varios (p. ej. AD + AP). */
 export type BasicAttack = BasicAttackEntry | BasicAttackEntry[];
-
-/** Normaliza basicAttack a lista y descarta entradas mal formadas. */
-export function basicAttackEntries(value: BasicAttack | null | undefined): BasicAttackEntry[] {
-  if (!value) return [];
-  const list = Array.isArray(value) ? value : [value];
-  return list.filter(
-    (entry): entry is BasicAttackEntry =>
-      !!entry &&
-      typeof entry.type === 'string' &&
-      Array.isArray(entry.scaling) &&
-      entry.scaling.every(n => typeof n === 'number' && Number.isFinite(n)),
-  );
-}
 
 export type Player = {
   name: string;
   rol?: string;
-  /** Ataque básico: un tipo (formato antiguo) o varios (p. ej. AD + AP). */
+  /** Dato antiguo (solo AD). Todos los ataques básicos usan el AD total. */
   basicAttack?: BasicAttack;
   /** Nombres de habilidades definidas en habilidades.json. */
   abilities: Record<PlayerAbilitySlot, string | null>;

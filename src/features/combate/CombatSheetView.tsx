@@ -143,8 +143,14 @@ const PenetrationCards = ({ stats, className = 'combat-sheet__pen' }: { stats: P
     {stats.map(({ label, title, value, pct, badge }) => (
       <div key={label} className="sheet-defense__card" title={title}>
         <div className="sheet-defense__label">{label}</div>
-        <div className="sheet-defense__value">{value === undefined ? '—' : `${formatStat(value)}${pct && typeof value === 'number' ? '%' : ''}`}</div>
-        {badge && <div className={`combat-sheet__range-badge${badge.melee ? ' combat-sheet__range-badge--melee' : ''}`}>{badge.text}</div>}
+        <div className="sheet-defense__value">
+          {value === undefined ? '—' : `${formatStat(value)}${pct && typeof value === 'number' ? '%' : ''}`}
+          {badge && (
+            <span className={`combat-sheet__range-icon${badge.melee ? ' combat-sheet__range-icon--melee' : ''}`} title={badge.text} aria-label={badge.text} role="img">
+              {badge.melee ? '\u2694' : '\u{1F3F9}'}
+            </span>
+          )}
+        </div>
       </div>
     ))}
   </div>

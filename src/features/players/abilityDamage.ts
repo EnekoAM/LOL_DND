@@ -90,18 +90,32 @@ export function hpAdExtraRatio(damage: AbilityDamage | undefined, ad: number): n
   return (pct / 100) * (ad / hpAdPerAmount(damage));
 }
 
+const pctText = (value: number): string => String(Math.round(value * 100) / 100).replace('.', ',');
+
+/** «3,5 % por cada 100 de AD» = el 3,5 % de la tirada (en puntos de %). Con otro tramo N: 3,5 × 100 / N. */
+export function hpAdPctOfRoll(damage: AbilityDamage | undefined): number {
+  if (!damage?.hpAdPer100) return 0;
+  return damage.hpAdPer100 * 100 / hpAdPerAmount(damage);
+}
+
 export function formatHpAdBonus(damage: AbilityDamage | undefined): string {
   if (!damage?.hpAdPer100) return '';
-  const per = hpAdPerAmount(damage);
   const src = damage.hpAdSource === 'itemDiceAvg'
-    ? 'AD media de dados de ítems'
-    : damage.hpAdSource === 'total' ? 'AD total' : 'AD bonus';
-  const pct = String(damage.hpAdPer100).replace('.', ',');
-  return ` + ${pct}%/${per} ${src}`;
+    ? 'la media de dados de AD de ítems'
+    : damage.hpAdSource === 'hitRoll' ? 'la tirada de AD del golpe' : damage.hpAdSource === 'total' ? 'tu tirada de AD' : 'tu tirada de AD bonus';
+  return ` + ${pctText(hpAdPctOfRoll(damage))} % de ${src}`;
+}
+
+/** «4 % + 3,5 % de la tirada de AD (60) = 4 + 2,1 = 6,1 %» (sin «de la vida…»). */
+export function formatHpPctBreakdown(damage: AbilityDamage | undefined, rank: number, ad: number, adLabel: string): string {
+  const base = scalingAtRank(damage?.hp, rank) * 100;
+  if (!damage?.hpAdPer100) return `${pctText(base)} %`;
+  const extra = hpAdExtraRatio(damage, ad) * 100;
+  return `${pctText(base)} % + ${pctText(hpAdPctOfRoll(damage))} % de la ${adLabel} (${pctText(ad)}) = ${pctText(base)} + ${pctText(extra)} = ${pctText(base + extra)} %`;
 }
 
 export const hasDamageScaling = (damage: AbilityDamage | undefined): boolean =>
-  [damage?.ad, damage?.ap, damage?.hp].some(values => values?.some(value => Number.isFinite(value) && value !== 0));
+  [damage?.flat, damage?.ad, damage?.ap, damage?.hp].some(values => values?.some(value => Number.isFinite(value) && value !== 0));
 
 /** A single coefficient remains constant; shorter lists stop at their last rank. */
 export const scalingAtRank = (values: number[] | undefined, rank: number): number => {
@@ -153,7 +167,8 @@ export function rollAbilityDamage(
     const amp = ampRoll(stat, roll.total, amps);
     return [{ stat, source, scaling, roll, amp, damage: amp.total * scaling }];
   });
-  return { contributions, total: contributions.reduce((sum, entry) => sum + entry.damage, 0) };
+  const flat = scalingAtRank(damage.flat, rank);
+  return { contributions, flat, total: flat + contributions.reduce((sum, entry) => sum + entry.damage, 0) };
 }
 
 export type AbilityDamageRoll = ReturnType<typeof rollAbilityDamage>;

@@ -1539,21 +1539,16 @@
 }
 .combat-sheet .combat-sheet__utility .sheet-defense__label { font-size: 10px; }
 .combat-sheet .combat-sheet__utility .sheet-defense__value { font-size: 14px; }
-.combat-sheet__range-badge {
-  margin-top: 2px;
-  padding: 0 4px;
-  border-radius: 3px;
-  font-size: 9px;
-  line-height: 14px;
-  white-space: nowrap;
+.combat-sheet__range-icon {
+  margin-left: 4px;
+  font-size: 0.8em;
+  vertical-align: middle;
   color: #9ec5ff;
-  background: rgba(80, 140, 230, 0.16);
-  border: 1px solid rgba(80, 140, 230, 0.35);
+  cursor: help;
 }
-.combat-sheet__range-badge--melee {
+
+.combat-sheet__range-icon--melee {
   color: #ffc58a;
-  background: rgba(230, 140, 60, 0.16);
-  border-color: rgba(230, 140, 60, 0.4);
 }
 
 /* Bonus temporales (+ Bonus / pasivas de ítems) bajo las penetraciones. */

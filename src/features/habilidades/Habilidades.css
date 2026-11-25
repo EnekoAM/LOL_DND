@@ -871,3 +871,84 @@
 .hab-modal__passive small { font-size: 12px; color: #d4f3e6; }
 .hab-modal__passive--off { border-style: dashed; border-color: #b3aa93; background: rgba(255, 255, 255, 0.05); }
 .hab-modal__passive--off strong { color: #e8e1cf; }
+
+/* ── EDITOR DE MECÁNICAS (secciones plegables, estilo editor de efectos) ── */
+.hab-mech { display: flex; flex-direction: column; gap: 10px; }
+.hab-mech__summary { color: #e6f3ff; background: #12202c; border-left: 3px solid #5aa9e6; padding: 6px 10px; border-radius: 4px; line-height: 1.35; font-size: 13px; }
+.hab-mech__summary strong { display: block; color: #ffd36b; font-size: 12px; margin-bottom: 2px; }
+.hab-mech__summary ul { margin: 0; padding-left: 18px; }
+.hab-mech__summary p { margin: 0; }
+.hab-mech__summary--error { background: #3a0f0f; border-left-color: #f87171; color: #ffe1e1; }
+.hab-mech__sec { border: 1px solid #4a3d1c; border-radius: 8px; padding: 6px 10px; background: #120f09; }
+.hab-mech__sec > summary { cursor: pointer; font-weight: 700; color: #ffd36b; font-size: 13px; padding: 2px 0; }
+.hab-mech__sec[open] > summary { margin-bottom: 4px; }
+.hab-mech__sec > .hab-modal__hint { margin: 0 0 8px; }
+.hab-mech__body { display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-start; }
+.hab-mech__body > * { flex: 1 1 100%; min-width: 0; }
+.hab-mech__body > .hab-mech__add { flex: 0 0 auto; }
+.hab-mech__add {
+  padding: 5px 10px; border-radius: 999px; border: 1px dashed #8a7434; background: #1e180c; color: #e9dcb8;
+  font-size: 12px; font-weight: 600; cursor: pointer;
+}
+.hab-mech__add:hover:not(:disabled) { border-style: solid; border-color: #f2c94c; color: #fff8e6; }
+.hab-mech__add:disabled { opacity: 0.5; cursor: default; }
+.hab-mech__on {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 4px;
+  padding: 6px 10px; border-radius: 6px; border: 1px solid #c9a227; background: #1b160c; color: #ffe08a; font-weight: 700; font-size: 13px;
+}
+.hab-mech__remove { padding: 3px 10px; border-radius: 6px; border: 1px solid #f87171; background: #2a1010; color: #ffe1e1; font-size: 12px; cursor: pointer; }
+.hab-mech__remove:disabled { opacity: 0.5; cursor: default; }
+.hab-modal__section { margin: 14px 0 4px; padding-bottom: 4px; border-bottom: 1px solid rgba(201,168,76,0.35); color: var(--gold-bright); font-family: 'Cinzel', serif; font-size: 12px; letter-spacing: 2px; text-transform: uppercase; }
+
+/* ── EDITOR DE HABILIDAD GRANDE (ver habilidad sigue con el modal estrecho) ── */
+.hab-modal--edit {
+  width: 95vw;
+  max-width: 1400px;
+  height: 92vh;
+  max-height: 92vh;
+}
+.hab-modal--edit .hab-modal__body { padding: 16px 22px 0; gap: 12px; }
+.hab-edit { display: flex; flex-direction: column; gap: 14px; }
+.hab-edit__col { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+.hab-edit__footer {
+  position: sticky;
+  bottom: 0;
+  z-index: 3;
+  margin: 0 -22px;
+  padding: 10px 22px 14px;
+  background: linear-gradient(180deg, rgba(22,15,8,0.92), #160f08 40%);
+  border-top: 1px solid rgba(201,168,76,0.35);
+}
+.hab-edit__footer .hab-modal__actions { margin-top: 0; }
+.hab-edit__footer .hab-modal__error { margin: 0 0 8px; }
+.hab-modal--edit .hab-mech__summary {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  max-height: 30vh;
+  overflow-y: auto;
+  box-shadow: 0 6px 10px rgba(0,0,0,0.45);
+}
+.hab-modal--edit .hab-modal__section:first-child { margin-top: 0; }
+
+/* Pantallas anchas: dos columnas con scroll propio; botones siempre abajo. */
+@media (min-width: 1000px) {
+  .hab-modal--edit .hab-modal__body { overflow: hidden; }
+  .hab-modal--edit .hab-edit {
+    flex: 1;
+    min-height: 0;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr);
+    gap: 22px;
+  }
+  .hab-modal--edit .hab-edit--single { grid-template-columns: minmax(0, 1fr); }
+  .hab-modal--edit .hab-edit__col {
+    min-height: 0;
+    overflow-y: auto;
+    padding: 0 10px 16px 0;
+  }
+  .hab-modal--edit .hab-edit__col::-webkit-scrollbar { width: 6px; }
+  .hab-modal--edit .hab-edit__col::-webkit-scrollbar-thumb { background: rgba(201,168,76,0.35); border-radius: 3px; }
+  .hab-modal--edit .hab-edit__col--right { padding-left: 4px; border-left: 1px solid rgba(201,168,76,0.18); padding-left: 18px; }
+  .hab-modal--edit .hab-edit__footer { position: static; flex: none; }
+}

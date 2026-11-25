@@ -1,6 +1,6 @@
 import { isAreaEmpty, normalizeArea, type AreaPattern } from '../../data/areaPattern';
 import type { Ability, AbilityDamage, AbilityEffect, AbilityVariant, DamageScalingSource, HpAdScalingSource } from '../../data/champions';
-import { type AbilityCastPool, type AbilityLevelThreshold, type AbilityMechanics, type CastPoolStat } from '../../data/abilityMechanics';
+import { type AbilityCastPool, type AbilityEmpoweredAa, type AbilityLevelThreshold, type AbilityMechanics, type CastPoolStat } from '../../data/abilityMechanics';
 import type { CombatTraits } from '../../data/combatTraits';
 import type { EffectBonusConfig } from '../../data/effectBonus';
 import { isResourceId } from '../../data/resources';
@@ -17,6 +17,7 @@ export type AbilityDraft = {
   learned: boolean;
   cost: string;
   damageType: string;
+  damageFlat: string;
   ap: string;
   ad: string;
   adSource: DamageScalingSource;
@@ -28,6 +29,7 @@ export type AbilityDraft = {
   hpAdPer100: string;
   hpAdPer: string;
   hpAdSource: HpAdScalingSource | '';
+  hpCapNonChampion?: string;
   effects: EffectDraft[];
   hasStacks: boolean;
   /** Aplica efectos de impacto (reglas «Al aplicar efecto de impacto»). */
@@ -96,6 +98,18 @@ export type MechanicsDraft = {
   stacksRequiresDamage: boolean;
   stacksOnChampionCc: boolean;
   stacksOnNonChampionKill: boolean;
+  stacksFromAbilities: string;
+  stacksFromAbilitiesStacks: string;
+  stacksOnMaxAdFromHit: boolean;
+  markOnHit: boolean;
+  markOnHitName: string;
+  markOnHitTurns: string;
+  markOnHitExclusive: boolean;
+  markOnHitOnAa: boolean;
+  markOnHitFrom: string;
+  markOnHitLearned: string;
+  markOnHitLearnedOnAa: boolean;
+  markOnHitLearnedFrom: string;
   stacksConsumeAtMax: boolean;
   stacksOnMaxCooldown: string;
   stacksOnMaxHealSelf: string;
@@ -106,12 +120,19 @@ export type MechanicsDraft = {
   stacksArmArmedAaAtMax: boolean;
   stacksArmArmedAaTurns: string;
   cleanse: boolean;
+  hitStatus: boolean;
+  hitStatusName: string;
+  hitStatusTurns: string;
+  hitStatusChampMon: boolean;
   mark: boolean;
   markTurns: string;
   markDetonate: 'aa' | 'ability' | 'both';
   markDamageOnDetonate: boolean;
   markRefundFlat: string;
   markRefundCost: boolean;
+  markApplyOnAbilityHit: boolean;
+  markDetonateNeedsDamage: boolean;
+  markAreaPick: boolean;
   requireStacks: boolean;
   requireStacksFrom: string;
   requireStacksCount: string;
@@ -151,6 +172,14 @@ export type MechanicsDraft = {
   learnedStat: string;
   /** Valor por rango: «20, 22, 25, 27, 30». */
   learnedValues: string;
+  condStats: boolean;
+  condStatsLabel: string;
+  condStatsStat: string;
+  condStatsValues: string;
+  condStatsPct: boolean;
+  condStatsHint: string;
+  /** Efectos extra al detonar: «Nombre | turnos por rango | valor ; …». */
+  trapExtraEffects: string;
   pool: boolean;
   poolKind: 'shield' | 'heal';
   poolStat: CastPoolStat;
@@ -163,6 +192,7 @@ export type MechanicsDraft = {
   /** % por campeón enemigo alcanzado (vacío = nada). */
   poolHitPct: string;
   allEnemies: boolean;
+  allEnemiesChampions: boolean;
   shield: boolean;
   shieldStatus: string;
   shieldTurns: string;
@@ -174,6 +204,7 @@ export type MechanicsDraft = {
   recast: boolean;
   recastTimes: string;
   recastTurns: string;
+  recastWhileEffect: boolean;
   selfStatus: boolean;
   selfStatusName: string;
   selfStatusTurns: string;
@@ -212,6 +243,19 @@ export type MechanicsDraft = {
   empoweredReduceAbility: string;
   empoweredReduceStruck: string;
   empoweredSkipHp: string;
+  empoweredHealFlat: string;
+  empoweredHealFlatByLevel: boolean;
+  empoweredHealLol: boolean;
+  empoweredHealRatioStat: string;
+  empoweredHealRatio: string;
+  empoweredHealPerTarget: boolean;
+  empoweredApplyDamage: boolean;
+  empoweredAaDamagePct: string;
+  empoweredCritPct: string;
+  empoweredNearby: boolean;
+  empoweredNearbyRadius: string;
+  empoweredReduceAuto: string;
+  empoweredReduceAutoChampMon: boolean;
   trap: boolean;
   trapTurns: string;
   trapName: string;
@@ -219,11 +263,20 @@ export type MechanicsDraft = {
   selfStatusPctValues: string;
   selfStatusAmountValues: string;
   selfStatusRequiresChampionHit: boolean;
+  selfStatusLol: boolean;
   trapApplyOnPlace: boolean;
   trapEruptName: string;
   trapEruptDuration: string;
   costHpMaxPct: string;
   costHpMinCurrentPct: string;
+  noEffectLock: boolean;
+  allyAura: boolean;
+  allyAuraName: string;
+  allyAuraTurns: string;
+  allyAuraRange: string;
+  allyAuraStat: string;
+  allyAuraValues: string;
+  allyAuraSelf: boolean;
   poolRequiresChampionHit: boolean;
   poolAllAllies: boolean;
   poolLowHpPct: string;
@@ -232,6 +285,7 @@ export type MechanicsDraft = {
   isolated: boolean;
   isolatedMultiplier: string;
   isolatedSlowPct: string;
+  isolatedSingleTarget: boolean;
   evolutions: boolean;
   evolutionsSlots: string;
   evolve: boolean;
@@ -251,6 +305,7 @@ export type MechanicsDraft = {
   recastOnTakedownTurns: string;
   recastOnTakedownMax: string;
   recastOnTakedownChampion: boolean;
+  recastOnTakedownManaOnly: boolean;
   returnStrike: boolean;
   returnStrikeType: 'true' | 'magic' | 'physical';
   takedownHeal: boolean;
@@ -267,6 +322,10 @@ export type MechanicsDraft = {
   armedAaEffectDuration: string;
   armedAaEffectValues: string;
   armedAaEndsSelfStatus: boolean;
+  armedAaFlat: string;
+  armedAaRefreshOnHit: boolean;
+  armedAaCritScales: boolean;
+  armedAaLockWhileArmed: boolean;
   armArmedAa: boolean;
   selfStatusBlocksRecast: boolean;
   resistShred: boolean;
@@ -368,6 +427,18 @@ export function mechanicsToDraft(mechanics: AbilityMechanics | undefined): Mecha
     stacksRequiresDamage: mechanics?.stacks ? mechanics.stacks.requiresDamage !== false : true,
     stacksOnChampionCc: mechanics?.stacks?.onChampionCc === true,
     stacksOnNonChampionKill: mechanics?.stacks?.onNonChampionKill === true,
+    stacksFromAbilities: (mechanics?.stacks?.fromAbilities ?? []).join(', '),
+    stacksFromAbilitiesStacks: mechanics?.stacks?.fromAbilitiesStacks != null ? String(mechanics.stacks.fromAbilitiesStacks) : '',
+    stacksOnMaxAdFromHit: mechanics?.stacks?.onMaxAdFromHit === true,
+    markOnHit: !!mechanics?.markOnHit,
+    markOnHitName: mechanics?.markOnHit?.name ?? '',
+    markOnHitTurns: mechanics?.markOnHit ? String(mechanics.markOnHit.turns) : '',
+    markOnHitExclusive: mechanics?.markOnHit?.exclusive === true,
+    markOnHitOnAa: mechanics?.markOnHit?.onAa === true,
+    markOnHitFrom: (mechanics?.markOnHit?.fromAbilities ?? []).join(', '),
+    markOnHitLearned: mechanics?.markOnHit?.whenLearned?.ability ?? '',
+    markOnHitLearnedOnAa: mechanics?.markOnHit?.whenLearned?.onAa === true,
+    markOnHitLearnedFrom: (mechanics?.markOnHit?.whenLearned?.fromAbilities ?? []).join(', '),
     stacksConsumeAtMax: mechanics?.stacks?.consumeAtMax === true,
     stacksOnMaxCooldown: mechanics?.stacks?.onMaxCooldown != null ? String(mechanics.stacks.onMaxCooldown) : '',
     stacksOnMaxHealSelf: list(mechanics?.stacks?.onMaxHeal?.selfRatios?.[0]?.values),
@@ -385,12 +456,19 @@ export function mechanicsToDraft(mechanics: AbilityMechanics | undefined): Mecha
     stacksOnMaxStatusAmount: mechanics?.stacks?.onMaxStatus?.amount != null ? String(mechanics.stacks.onMaxStatus.amount) : '',
     stacksOnMaxStatusPct: mechanics?.stacks?.onMaxStatus?.pct != null ? String(mechanics.stacks.onMaxStatus.pct) : '',
     cleanse: mechanics?.cleanse === true,
+    hitStatus: !!mechanics?.hitStatus,
+    hitStatusName: mechanics?.hitStatus?.name ?? '',
+    hitStatusTurns: mechanics?.hitStatus ? String(mechanics.hitStatus.turns) : '3',
+    hitStatusChampMon: mechanics?.hitStatus?.championsLargeMonstersOnly === true,
     mark: !!mechanics?.mark,
     markTurns: mechanics?.mark ? String(mechanics.mark.turns) : '2',
     markDetonate: mechanics?.mark?.detonateOn ?? 'both',
     markDamageOnDetonate: mechanics?.mark ? mechanics.mark.damageOnDetonate !== false : true,
     markRefundFlat: list(mechanics?.mark?.refundMana?.flat),
     markRefundCost: mechanics?.mark?.refundMana?.refundCost === true,
+    markApplyOnAbilityHit: mechanics?.mark?.applyOnAbilityHit === true,
+    markDetonateNeedsDamage: mechanics?.mark?.detonateNeedsDamage === true,
+    markAreaPick: mechanics?.mark?.areaPick === true,
     requireStacks: !!mechanics?.requireStacks,
     requireStacksFrom: mechanics?.requireStacks?.from ?? '',
     requireStacksCount: mechanics?.requireStacks ? String(mechanics.requireStacks.count) : '',
@@ -423,6 +501,13 @@ export function mechanicsToDraft(mechanics: AbilityMechanics | undefined): Mecha
     learned: !!mechanics?.learnedStats?.length,
     learnedStat: mechanics?.learnedStats?.[0]?.stat ?? 'atkSpePct',
     learnedValues: list(mechanics?.learnedStats?.[0]?.values),
+    condStats: !!mechanics?.conditionalStats,
+    condStatsLabel: mechanics?.conditionalStats?.label ?? '',
+    condStatsStat: mechanics?.conditionalStats?.stats[0]?.stat ?? 'spe',
+    condStatsValues: list(mechanics?.conditionalStats?.stats[0]?.values),
+    condStatsPct: mechanics?.conditionalStats?.stats[0]?.pct === true,
+    condStatsHint: mechanics?.conditionalStats?.hintStatus ?? '',
+    trapExtraEffects: (mechanics?.trap?.eruptEffect ?? []).slice(1).map(entry => [entry.name, list(entry.duration), list(entry.values)].filter((part, index) => index < 2 || part).join(' | ')).join(' ; '),
     pool: !!mechanics?.castPool,
     poolKind: mechanics?.castPool?.kind ?? 'shield',
     poolStat: mechanics?.castPool?.ratios[0]?.stat ?? 'bonusAd',
@@ -433,6 +518,7 @@ export function mechanicsToDraft(mechanics: AbilityMechanics | undefined): Mecha
     poolHitStat: mechanics?.castPool?.perChampionHit?.stat ?? 'hp',
     poolHitPct: mechanics?.castPool?.perChampionHit ? String(mechanics.castPool.perChampionHit.pct) : '',
     allEnemies: mechanics?.allEnemies === true,
+    allEnemiesChampions: mechanics?.allEnemiesChampions === true,
     shield: !!mechanics?.spellShield,
     shieldStatus: mechanics?.spellShield?.status ?? 'Escudo de hechizos',
     shieldTurns: mechanics?.spellShield ? String(mechanics.spellShield.turns) : '1',
@@ -444,6 +530,7 @@ export function mechanicsToDraft(mechanics: AbilityMechanics | undefined): Mecha
     recast: !!mechanics?.recast,
     recastTimes: mechanics?.recast ? String(mechanics.recast.times) : '1',
     recastTurns: mechanics?.recast ? String(mechanics.recast.turns) : '3',
+    recastWhileEffect: mechanics?.recast?.whileEffect === true,
     selfStatus: !!mechanics?.selfStatus,
     selfStatusName: mechanics?.selfStatus?.name ?? '',
     selfStatusTurns: mechanics?.selfStatus ? String(mechanics.selfStatus.turns) : '1',
@@ -454,6 +541,7 @@ export function mechanicsToDraft(mechanics: AbilityMechanics | undefined): Mecha
     selfStatusPctValues: list(mechanics?.selfStatus?.pctValues),
     selfStatusAmountValues: list(mechanics?.selfStatus?.amountValues),
     selfStatusRequiresChampionHit: mechanics?.selfStatus?.requiresChampionHit === true,
+    selfStatusLol: mechanics?.selfStatus?.lol === true,
     selfStatusFixedAttacks: mechanics?.selfStatus?.fixedAttacks ? String(mechanics.selfStatus.fixedAttacks) : '',
     noAction: mechanics?.noAction === true,
     poolFlat: list(mechanics?.castPool?.flat),
@@ -485,6 +573,19 @@ export function mechanicsToDraft(mechanics: AbilityMechanics | undefined): Mecha
     empoweredReduceAbility: mechanics?.empoweredAa?.reduceOnAbility ? String(mechanics.empoweredAa.reduceOnAbility) : '',
     empoweredReduceStruck: mechanics?.empoweredAa?.reduceOnStruck ? String(mechanics.empoweredAa.reduceOnStruck) : '',
     empoweredSkipHp: mechanics?.empoweredAa?.skipAboveHpPct ? String(mechanics.empoweredAa.skipAboveHpPct) : '',
+    empoweredHealFlat: list(mechanics?.empoweredAa?.heal?.flat),
+    empoweredHealFlatByLevel: mechanics?.empoweredAa?.heal?.flatByLevel === true,
+    empoweredHealLol: mechanics?.empoweredAa?.heal?.lolScale === true,
+    empoweredHealRatioStat: mechanics?.empoweredAa?.heal?.selfRatios?.[0]?.stat ?? 'ap',
+    empoweredHealRatio: list(mechanics?.empoweredAa?.heal?.selfRatios?.[0]?.values),
+    empoweredHealPerTarget: mechanics?.empoweredAa?.healPerTarget === true,
+    empoweredApplyDamage: mechanics?.empoweredAa?.applyAbilityDamage === true,
+    empoweredAaDamagePct: list(mechanics?.empoweredAa?.aaDamagePct),
+    empoweredCritPct: mechanics?.empoweredAa?.critPct ? String(mechanics.empoweredAa.critPct) : '',
+    empoweredNearby: mechanics?.empoweredAa?.nearbyTargets === true,
+    empoweredNearbyRadius: mechanics?.empoweredAa?.nearbyRadius ? String(mechanics.empoweredAa.nearbyRadius) : '',
+    empoweredReduceAuto: mechanics?.empoweredAa?.reduceOnAuto ? String(mechanics.empoweredAa.reduceOnAuto) : '',
+    empoweredReduceAutoChampMon: mechanics?.empoweredAa?.reduceOnAutoChampionsMonsters === true,
     trap: !!mechanics?.trap,
     trapTurns: mechanics?.trap ? String(mechanics.trap.turns) : '15',
     trapName: mechanics?.trap?.name ?? '',
@@ -493,6 +594,14 @@ export function mechanicsToDraft(mechanics: AbilityMechanics | undefined): Mecha
     trapEruptDuration: mechanics?.trap?.eruptEffectDuration ? String(mechanics.trap.eruptEffectDuration) : (mechanics?.trap?.eruptEffect?.[0]?.duration?.[0] != null ? String(mechanics.trap.eruptEffect[0].duration![0]) : ''),
     costHpMaxPct: mechanics?.costHpMaxPct ? String(mechanics.costHpMaxPct) : '',
     costHpMinCurrentPct: mechanics?.costHpMinCurrentPct ? String(mechanics.costHpMinCurrentPct) : '',
+    noEffectLock: mechanics?.noEffectLock === true,
+    allyAura: !!mechanics?.allyAura,
+    allyAuraName: mechanics?.allyAura?.name ?? '',
+    allyAuraTurns: mechanics?.allyAura ? String(mechanics.allyAura.turns) : '4',
+    allyAuraRange: mechanics?.allyAura?.range ? String(mechanics.allyAura.range) : '',
+    allyAuraStat: mechanics?.allyAura?.stats[0]?.stat ?? 'atkSpePct',
+    allyAuraValues: list(mechanics?.allyAura?.stats[0]?.values),
+    allyAuraSelf: mechanics?.allyAura ? mechanics.allyAura.selfToo !== false : true,
     poolRequiresChampionHit: mechanics?.castPool?.requiresChampionHit === true,
     poolAllAllies: mechanics?.castPool?.allAllies === true,
     poolLowHpPct: mechanics?.castPool?.lowHpBonus ? String(mechanics.castPool.lowHpBonus.belowHpPct) : '',
@@ -502,6 +611,7 @@ export function mechanicsToDraft(mechanics: AbilityMechanics | undefined): Mecha
     isolated: !!mechanics?.isolated,
     isolatedMultiplier: mechanics?.isolated?.multiplier != null ? String(mechanics.isolated.multiplier) : '',
     isolatedSlowPct: mechanics?.isolated?.slowPct != null ? String(mechanics.isolated.slowPct) : '',
+    isolatedSingleTarget: mechanics?.isolated?.singleTarget === true,
     evolutions: !!mechanics?.evolutions,
     evolutionsSlots: list(mechanics?.evolutions?.slots),
     evolve: !!mechanics?.evolve,
@@ -521,6 +631,7 @@ export function mechanicsToDraft(mechanics: AbilityMechanics | undefined): Mecha
     recastOnTakedownTurns: mechanics?.recastOnTakedown ? String(mechanics.recastOnTakedown.turns) : '0',
     recastOnTakedownMax: mechanics?.recastOnTakedown?.max != null ? String(mechanics.recastOnTakedown.max) : '',
     recastOnTakedownChampion: mechanics?.recastOnTakedown?.champion === true,
+    recastOnTakedownManaOnly: mechanics?.recastOnTakedown?.manaOnly === true,
     returnStrike: !!mechanics?.returnStrike,
     returnStrikeType: mechanics?.returnStrike?.type ?? 'true',
     takedownHeal: !!mechanics?.takedownHeal,
@@ -543,6 +654,10 @@ export function mechanicsToDraft(mechanics: AbilityMechanics | undefined): Mecha
     armedAaEffectDuration: mechanics?.armedAa?.effectDuration != null ? String(mechanics.armedAa.effectDuration) : '',
     armedAaEffectValues: list(mechanics?.armedAa?.effect?.[0]?.values),
     armedAaEndsSelfStatus: mechanics?.armedAa?.endsSelfStatus === true,
+    armedAaFlat: list(mechanics?.armedAa?.flat),
+    armedAaRefreshOnHit: mechanics?.armedAa?.refreshOnHit === true,
+    armedAaCritScales: mechanics?.armedAa?.critScales === true,
+    armedAaLockWhileArmed: mechanics?.armedAa?.lockWhileArmed === true,
     armArmedAa: mechanics?.armArmedAa === true,
     selfStatusBlocksRecast: mechanics?.selfStatus?.blocksRecast === true,
     resistShred: !!mechanics?.resistShred,
@@ -619,6 +734,18 @@ function mechInt(text: string, field: string, min: number, max: number, fallback
   return n;
 }
 
+/** «Ralentizado 90% | 1, 1, 1, 1, 2 | 90 ; Otro | 1»: efectos extra al detonar (nombre | turnos por rango | valor por rango opcional). */
+function parseTrapExtraEffects(text: string): { name: string; duration?: number[]; values?: number[] }[] {
+  return text.split(';').map(part => part.trim()).filter(Boolean).map(part => {
+    const [name = '', duration = '', values = ''] = part.split('|').map(bit => bit.trim());
+    if (!name) throw new Error('Efecto extra al detonar: pon el nombre');
+    const turns = mechList(duration, `Efecto extra «${name}»: turnos por rango`, true);
+    if (!turns) throw new Error(`Efecto extra «${name}»: pon los turnos por rango`);
+    const vals = values ? mechList(values, `Efecto extra «${name}»: valor por rango`, false) : undefined;
+    return { name: name.slice(0, 80), duration: turns, ...(vals ? { values: vals } : {}) };
+  });
+}
+
 function mechList(text: string, field: string, integer: boolean): number[] | undefined {
   const values = parseNumberList(text, field);
   if (!values) return undefined;
@@ -664,12 +791,13 @@ function assignScalingSource<T extends { adSource?: 'total' | 'bonus'; apSource?
 const KNOWN_MECHANICS_KEYS = [
   'charges', 'stacks', 'requireStacks', 'permanentStacks', 'grantPermanent', 'stackDamage',
   'sectorShots', 'toggle', 'execute', 'lifeSteal', 'buff', 'appliesPassive', 'aaCritBonus',
-  'critNoDamage', 'critDoublesPassive', 'effectRules', 'learnedStats', 'castPool', 'allEnemies',
+  'critNoDamage', 'critDoublesPassive', 'effectRules', 'learnedStats', 'castPool', 'allEnemies', 'allEnemiesChampions',
   'spellShield', 'recast', 'selfStatus', 'noAction', 'innateShield', 'empoweredAa', 'trap',
   'reduceEmpoweredAaOnHit', 'costHpMaxPct', 'costHpMinCurrentPct', 'isolated', 'evolutions',
   'evolve', 'recastOnTakedown', 'armedAa', 'armArmedAa', 'resistShred', 'aaOnHit', 'costStacks',
   'deathBurst', 'damageLowHp', 'onAbilityUse', 'resetSectorShots', 'strikes', 'mark', 'cleanse',
-  'returnStrike', 'takedownHeal', 'levelThresholds', 'protect', 'combatTraits',
+  'returnStrike', 'takedownHeal', 'levelThresholds', 'protect', 'combatTraits', 'hitStatus', 'conditionalStats', 'markOnHit',
+  'allyAura', 'noEffectLock',
 ] as const;
 
 function preserveUnknownKeys<T extends object>(next: T, prev: object | undefined, known: readonly string[]): T {
@@ -716,6 +844,10 @@ export function draftToMechanics(draft: MechanicsDraft): AbilityMechanics | unde
     if (draft.stacksRequiresDamage === false) out.stacks.requiresDamage = false;
     if (draft.stacksOnChampionCc) out.stacks.onChampionCc = true;
     if (draft.stacksOnNonChampionKill) out.stacks.onNonChampionKill = true;
+    const fromAbilities = draft.stacksFromAbilities.split(',').map(name => name.trim()).filter(Boolean).slice(0, 6);
+    if (fromAbilities.length) out.stacks.fromAbilities = fromAbilities;
+    if (fromAbilities.length && draft.stacksFromAbilitiesStacks.trim()) out.stacks.fromAbilitiesStacks = mechInt(draft.stacksFromAbilitiesStacks, 'Cargas: cargas por uso de esas habilidades', 1, 9);
+    if (draft.stacksOnMaxAdFromHit) out.stacks.onMaxAdFromHit = true;
     if (draft.stacksConsumeAtMax) out.stacks.consumeAtMax = true;
     if (draft.stacksOnMaxCooldown.trim()) out.stacks.onMaxCooldown = mechInt(draft.stacksOnMaxCooldown, 'Cargas: intervalo tras la cura al máximo', 1, 99);
     if (draft.stacksArmArmedAaAtMax) out.stacks.armArmedAaAtMax = true;
@@ -751,6 +883,13 @@ export function draftToMechanics(draft: MechanicsDraft): AbilityMechanics | unde
       out.stacks.onMaxStatus = status;
     }
   }
+  if (draft.hitStatus) {
+    const name = draft.hitStatusName.trim();
+    if (!name) throw new Error('Estado al acertar: pon el nombre del estado');
+    if (name.length > 80) throw new Error('Estado al acertar: el nombre no puede superar 80 caracteres');
+    out.hitStatus = { name, turns: mechInt(draft.hitStatusTurns, 'Estado al acertar: turnos', 1, 99) };
+    if (draft.hitStatusChampMon) out.hitStatus.championsLargeMonstersOnly = true;
+  }
   if (draft.mark) {
     const mark: NonNullable<import('../../data/abilityMechanics').AbilityMechanics['mark']> = {
       turns: mechInt(draft.markTurns || '2', 'Marca: duración', 1, 99),
@@ -762,6 +901,9 @@ export function draftToMechanics(draft: MechanicsDraft): AbilityMechanics | unde
       if (draft.markRefundFlat.trim()) mark.refundMana.flat = mechList(draft.markRefundFlat, 'Marca: maná plano al detonar', false);
       if (draft.markRefundCost) mark.refundMana.refundCost = true;
     }
+    if (draft.markApplyOnAbilityHit) mark.applyOnAbilityHit = true;
+    if (draft.markDetonateNeedsDamage) mark.detonateNeedsDamage = true;
+    if (draft.markAreaPick) mark.areaPick = true;
     out.mark = mark;
   }
   if (draft.cleanse) out.cleanse = true;
@@ -832,6 +974,17 @@ export function draftToMechanics(draft: MechanicsDraft): AbilityMechanics | unde
     if (!values) throw new Error('Por tenerla aprendida: pon el valor por rango');
     out.learnedStats = [{ stat: draft.learnedStat, values }];
   }
+  if (draft.condStats) {
+    const label = draft.condStatsLabel.trim();
+    if (!label) throw new Error('Pasiva condicional: pon el texto de la condición');
+    const values = mechList(draft.condStatsValues, 'Pasiva condicional: valor por rango', false);
+    if (!values) throw new Error('Pasiva condicional: pon el valor por rango');
+    const first = { stat: draft.condStatsStat, values, ...(draft.condStatsPct ? { pct: true } : {}) };
+    const more = draft.sourceMechanics?.conditionalStats?.stats.slice(1) ?? [];
+    out.conditionalStats = { label: label.slice(0, 80), stats: [first, ...more] };
+    const hint = draft.condStatsHint.trim();
+    if (hint) out.conditionalStats.hintStatus = hint.slice(0, 60);
+  }
   if (draft.pool) {
     const values = mechList(draft.poolValues, 'Escudo / cura al usarla: % por rango', false);
     const pool: AbilityCastPool = { kind: draft.poolKind, ratios: values ? [{ stat: draft.poolStat, values }] : [] };
@@ -864,7 +1017,10 @@ export function draftToMechanics(draft: MechanicsDraft): AbilityMechanics | unde
     }
     out.castPool = pool;
   }
-  if (draft.recast) out.recast = { times: mechInt(draft.recastTimes, 'Recast: veces', 1, 9), turns: mechInt(draft.recastTurns, 'Recast: turnos', 0, 99) };
+  if (draft.recast) {
+    out.recast = { times: mechInt(draft.recastTimes, 'Recast: veces', 1, 9), turns: mechInt(draft.recastTurns, 'Recast: turnos', 0, 99) };
+    if (draft.recastWhileEffect) out.recast.whileEffect = true;
+  }
   if (draft.selfStatus) {
     const name = draft.selfStatusName.trim();
     if (!name) throw new Error('Estado propio: pon el nombre');
@@ -893,8 +1049,19 @@ export function draftToMechanics(draft: MechanicsDraft): AbilityMechanics | unde
     const amountValues = draft.selfStatusAmountValues.trim() ? mechList(draft.selfStatusAmountValues, 'Estado propio: cantidad por rango', false) : undefined;
     if (amountValues) out.selfStatus.amountValues = amountValues;
     if (draft.selfStatusRequiresChampionHit) out.selfStatus.requiresChampionHit = true;
+    if (draft.selfStatusLol && (stat === 'ad' || stat === 'ap')) out.selfStatus.lol = true;
   }
   if (draft.noAction) out.noAction = true;
+  if (draft.noEffectLock) out.noEffectLock = true;
+  if (draft.allyAura) {
+    const values = mechList(draft.allyAuraValues, 'Aura: valor por rango', false);
+    if (!values) throw new Error('Aura: pon el valor por rango');
+    const name = draft.allyAuraName.trim().slice(0, 80);
+    if (!name) throw new Error('Aura: pon el nombre');
+    out.allyAura = { name, turns: mechInt(draft.allyAuraTurns || '4', 'Aura: turnos', 1, 99), stats: [{ stat: draft.allyAuraStat, values }] };
+    if (draft.allyAuraRange.trim()) out.allyAura.range = mechInt(draft.allyAuraRange, 'Aura: casillas', 1, 99);
+    if (!draft.allyAuraSelf) out.allyAura.selfToo = false;
+  }
   if (draft.innate) {
     const values = mechList(draft.innateValues, 'Escudo automático: % por rango', false);
     const flat = mechList(draft.innateFlat, 'Escudo automático: base por rango', false);
@@ -909,6 +1076,7 @@ export function draftToMechanics(draft: MechanicsDraft): AbilityMechanics | unde
     }
   }
   if (draft.allEnemies) out.allEnemies = true;
+  if (draft.allEnemies && draft.allEnemiesChampions) out.allEnemiesChampions = true;
   if (draft.shield) {
     const status = draft.shieldStatus.trim();
     if (!status) throw new Error('Escudo de hechizos: pon el nombre del estado');
@@ -948,11 +1116,31 @@ export function draftToMechanics(draft: MechanicsDraft): AbilityMechanics | unde
     const healHpPct = draft.empoweredHeal.trim() ? mechList(draft.empoweredHeal, 'AA potenciado: % de cura', false) : undefined;
     const cooldown = mechList(draft.empoweredCd, 'AA potenciado: CD (turnos)', true);
     if (!cooldown) throw new Error('AA potenciado: pon el CD por tramo o rango');
-    if (!healHpPct && !draft.sourceMechanics?.empoweredAa?.heal && !draft.sourceMechanics?.empoweredAa?.applyAbilityDamage) {
-      throw new Error('AA potenciado: pon el % de cura por tramo o rango');
+    const healFlat = draft.empoweredHealFlat.trim() ? mechList(draft.empoweredHealFlat, 'AA potenciado: cura plana', false) : undefined;
+    const healRatio = draft.empoweredHealRatio.trim() ? mechList(draft.empoweredHealRatio, 'AA potenciado: % de stat de la cura', false) : undefined;
+    const aaDamagePct = draft.empoweredAaDamagePct.trim() ? mechList(draft.empoweredAaDamagePct, 'AA potenciado: % del daño del AA', false) : undefined;
+    if (!healHpPct && !healFlat && !healRatio && !draft.empoweredApplyDamage && !aaDamagePct) {
+      throw new Error('AA potenciado: pon una cura (% de vida, plana o % de stat), «Aplica el daño de la habilidad» o «% del daño del AA»');
     }
     out.empoweredAa = { cooldown };
     if (healHpPct) out.empoweredAa.healHpPct = healHpPct;
+    if (healFlat || healRatio) {
+      const heal: NonNullable<AbilityEmpoweredAa['heal']> = {};
+      if (healFlat) heal.flat = healFlat;
+      if (healFlat && draft.empoweredHealFlatByLevel) heal.flatByLevel = true;
+      const restRatios = draft.sourceMechanics?.empoweredAa?.heal?.selfRatios?.slice(1) ?? [];
+      if (healRatio) heal.selfRatios = [{ stat: draft.empoweredHealRatioStat || 'ap', values: healRatio }, ...restRatios];
+      if (draft.empoweredHealLol) heal.lolScale = true;
+      out.empoweredAa.heal = heal;
+    }
+    if (draft.empoweredHealPerTarget) out.empoweredAa.healPerTarget = true;
+    if (draft.empoweredApplyDamage) out.empoweredAa.applyAbilityDamage = true;
+    if (aaDamagePct) out.empoweredAa.aaDamagePct = aaDamagePct;
+    if (draft.empoweredCritPct.trim()) out.empoweredAa.critPct = mechInt(draft.empoweredCritPct, 'AA potenciado: % del crítico', 1, 1000);
+    if (draft.empoweredNearby) out.empoweredAa.nearbyTargets = true;
+    if (draft.empoweredNearby && draft.empoweredNearbyRadius.trim()) out.empoweredAa.nearbyRadius = mechInt(draft.empoweredNearbyRadius, 'AA potenciado: radio (casillas)', 1, 20);
+    if (draft.empoweredReduceAuto.trim()) out.empoweredAa.reduceOnAuto = mechInt(draft.empoweredReduceAuto, 'AA potenciado: menos CD al acertar un AA', 1, 99);
+    if (draft.empoweredReduceAuto.trim() && draft.empoweredReduceAutoChampMon) out.empoweredAa.reduceOnAutoChampionsMonsters = true;
     if (draft.empoweredByLevel) out.empoweredAa.byLevel = true;
     if (draft.empoweredReduceAbility.trim()) out.empoweredAa.reduceOnAbility = mechInt(draft.empoweredReduceAbility, 'AA potenciado: menos CD al usar una habilidad', 1, 99);
     if (draft.empoweredReduceStruck.trim()) out.empoweredAa.reduceOnStruck = mechInt(draft.empoweredReduceStruck, 'AA potenciado: menos CD al recibir una habilidad', 1, 99);
@@ -969,7 +1157,8 @@ export function draftToMechanics(draft: MechanicsDraft): AbilityMechanics | unde
       const eruptDuration = draft.trapEruptDuration.trim() ? mechInt(draft.trapEruptDuration, 'Efecto al detonar: duración', 1, 99) : 1;
       out.trap.eruptEffectDuration = eruptDuration;
       const srcErupt = draft.sourceMechanics?.trap?.eruptEffect;
-      out.trap.eruptEffect = srcErupt?.length ? srcErupt : [{ name: eruptName, duration: [eruptDuration] }];
+      const firstErupt = srcErupt?.[0] ? { ...srcErupt[0], name: eruptName } : { name: eruptName, duration: [eruptDuration] };
+      out.trap.eruptEffect = [firstErupt, ...parseTrapExtraEffects(draft.trapExtraEffects)];
     } else if (draft.trapEruptDuration.trim()) {
       out.trap.eruptEffectDuration = mechInt(draft.trapEruptDuration, 'Efecto al detonar: duración', 1, 99);
     }
@@ -1002,6 +1191,7 @@ export function draftToMechanics(draft: MechanicsDraft): AbilityMechanics | unde
     const isolated: NonNullable<AbilityMechanics['isolated']> = {};
     if (draft.isolatedMultiplier.trim()) isolated.multiplier = Number(String(draft.isolatedMultiplier).replace(',', '.'));
     if (draft.isolatedSlowPct.trim()) isolated.slowPct = mechInt(draft.isolatedSlowPct, 'Aislado: ralentización %', 1, 99);
+    if (draft.isolatedSingleTarget) isolated.singleTarget = true;
     if (isolated.multiplier != null || isolated.slowPct != null) out.isolated = isolated;
   }
   if (draft.evolutions && draft.evolutionsSlots.trim()) {
@@ -1028,6 +1218,7 @@ export function draftToMechanics(draft: MechanicsDraft): AbilityMechanics | unde
     const rec: NonNullable<AbilityMechanics['recastOnTakedown']> = { times: mechInt(draft.recastOnTakedownTimes, 'Recast al matar: veces', 1, 9), turns: mechInt(draft.recastOnTakedownTurns || '0', 'Recast al matar: turnos', 0, 99) };
     if (draft.recastOnTakedownMax.trim()) rec.max = mechInt(draft.recastOnTakedownMax, 'Recast al matar: máximo almacenado', 1, 99);
     if (draft.recastOnTakedownChampion) rec.champion = true;
+    if (draft.recastOnTakedownManaOnly) rec.manaOnly = true;
     out.recastOnTakedown = rec;
   }
   if (draft.returnStrike) out.returnStrike = { type: draft.returnStrikeType };
@@ -1073,6 +1264,10 @@ export function draftToMechanics(draft: MechanicsDraft): AbilityMechanics | unde
     if (draft.armedAaExplodeFromLevel.trim()) aa.explodeFromLevel = mechInt(draft.armedAaExplodeFromLevel, 'AA armado: explota desde el nivel', 1, 18);
     if (draft.armedAaTurns.trim()) aa.turns = mechInt(draft.armedAaTurns, 'AA armado: duración (turnos)', 1, 99);
     if (draft.armedAaEndsSelfStatus) aa.endsSelfStatus = true;
+    if (draft.armedAaFlat.trim()) aa.flat = draft.armedAaFlat.split(/[,\s/]+/).filter(Boolean).map(item => Number(String(item).replace(',', '.'))).filter(Number.isFinite);
+    if (draft.armedAaRefreshOnHit) aa.refreshOnHit = true;
+    if (draft.armedAaCritScales) aa.critScales = true;
+    if (draft.armedAaLockWhileArmed) aa.lockWhileArmed = true;
     if (draft.armedAaEffectName.trim()) {
       aa.effectName = draft.armedAaEffectName.trim();
       if (draft.armedAaEffectDuration.trim()) aa.effectDuration = mechInt(draft.armedAaEffectDuration, 'AA armado: duración', 1, 99);
@@ -1085,6 +1280,19 @@ export function draftToMechanics(draft: MechanicsDraft): AbilityMechanics | unde
     out.armedAa = aa;
   }
   if (draft.armArmedAa) out.armArmedAa = true;
+  if (draft.markOnHit && draft.markOnHitName.trim()) {
+    const names = (text: string) => text.split(',').map(name => name.trim()).filter(Boolean).slice(0, 6);
+    const mark: NonNullable<AbilityMechanics['markOnHit']> = { name: draft.markOnHitName.trim().slice(0, 80), turns: mechInt(draft.markOnHitTurns || '2', 'Marca: turnos', 1, 99) };
+    if (draft.markOnHitExclusive) mark.exclusive = true;
+    if (draft.markOnHitOnAa) mark.onAa = true;
+    if (names(draft.markOnHitFrom).length) mark.fromAbilities = names(draft.markOnHitFrom);
+    if (draft.markOnHitLearned.trim()) {
+      mark.whenLearned = { ability: draft.markOnHitLearned.trim().slice(0, 80) };
+      if (draft.markOnHitLearnedOnAa) mark.whenLearned.onAa = true;
+      if (names(draft.markOnHitLearnedFrom).length) mark.whenLearned.fromAbilities = names(draft.markOnHitLearnedFrom);
+    }
+    out.markOnHit = mark;
+  }
   if (draft.resistShred && draft.resistShredPct.trim()) {
     const pct = draft.resistShredPct.split(/[,\s]+/).filter(Boolean).map(item => Number(String(item).replace(',', '.')));
     out.resistShred = { pct, turns: mechInt(draft.resistShredTurns || '2', 'Reducción de resistencias: turnos', 1, 99) };
@@ -1194,7 +1402,7 @@ export function draftToMechanics(draft: MechanicsDraft): AbilityMechanics | unde
     preserveUnknownKeys(out, src, KNOWN_MECHANICS_KEYS);
     if (out.stacks && src.stacks) {
       preserveUnknownKeys(out.stacks, src.stacks, [
-        'turns', 'max', 'required', 'onAa', 'onAbilityHit', 'onChampionTakedown', 'onNonChampionKill',
+        'turns', 'max', 'required', 'onAa', 'onAbilityHit', 'onChampionTakedown', 'onNonChampionKill', 'fromAbilities', 'fromAbilitiesStacks', 'onMaxAdFromHit',
         'stat', 'perStack', 'perTarget', 'requiresDamage', 'onChampionCc', 'consumeAtMax', 'onMaxCooldown',
         'onMaxHeal', 'armArmedAaAtMax', 'armArmedAaTurns', 'onMaxStatus',
       ]);
@@ -1212,7 +1420,7 @@ export function draftToMechanics(draft: MechanicsDraft): AbilityMechanics | unde
     if (out.armedAa && src.armedAa) {
       preserveUnknownKeys(out.armedAa, src.armedAa, [
         'type', 'ad', 'ap', 'adSource', 'apSource', 'effectName', 'effectDuration', 'effect',
-        'endsSelfStatus', 'hp', 'hpSource', 'apPer100', 'explodeFromLevel', 'turns',
+        'endsSelfStatus', 'hp', 'hpSource', 'apPer100', 'explodeFromLevel', 'turns', 'flat', 'refreshOnHit', 'critScales', 'lockWhileArmed',
       ]);
     }
     if (out.aaOnHit && src.aaOnHit) {
@@ -1241,7 +1449,7 @@ export function draftToMechanics(draft: MechanicsDraft): AbilityMechanics | unde
       if (ratios) out.takedownHeal.ratios = ratios;
     }
     if (out.recastOnTakedown && src.recastOnTakedown) {
-      preserveUnknownKeys(out.recastOnTakedown, src.recastOnTakedown, ['times', 'turns', 'max', 'champion']);
+      preserveUnknownKeys(out.recastOnTakedown, src.recastOnTakedown, ['times', 'turns', 'max', 'champion', 'manaOnly']);
     }
     if (out.returnStrike && src.returnStrike) preserveUnknownKeys(out.returnStrike, src.returnStrike, ['type']);
     if (out.resistShred && src.resistShred) {
@@ -1261,7 +1469,7 @@ export function draftToMechanics(draft: MechanicsDraft): AbilityMechanics | unde
     if (out.selfStatus && src.selfStatus) preserveUnknownKeys(out.selfStatus, src.selfStatus, [
       'name', 'turns', 'value', 'stat', 'amount', 'pct', 'fixedAttacks', 'pctValues', 'amountValues',
       'requiresChampionHit', 'blocksRecast', 'cancelable', 'blocksAbility', 'damageReductionValues',
-      'durationByStacks', 'stats',
+      'durationByStacks', 'stats', 'lol',
     ]);
     if (out.evolve && src.evolve) {
       preserveUnknownKeys(out.evolve, src.evolve, [
@@ -1274,8 +1482,9 @@ export function draftToMechanics(draft: MechanicsDraft): AbilityMechanics | unde
     if (out.trap && src.trap) preserveUnknownKeys(out.trap, src.trap, ['turns', 'name', 'applyOnPlace', 'eruptName', 'eruptDuration']);
     if (out.empoweredAa && src.empoweredAa) preserveUnknownKeys(out.empoweredAa, src.empoweredAa, [
       'healHpPct', 'cooldown', 'byLevel', 'reduceOnAbility', 'reduceOnStruck', 'skipAboveHpPct',
+      'heal', 'healPerTarget', 'applyAbilityDamage', 'aaDamagePct', 'critPct', 'nearbyTargets', 'nearbyRadius', 'reduceOnAuto', 'reduceOnAutoChampionsMonsters',
     ]);
-    if (out.mark && src.mark) preserveUnknownKeys(out.mark, src.mark, ['turns', 'detonateOn', 'damageOnDetonate', 'refundMana']);
+    if (out.mark && src.mark) preserveUnknownKeys(out.mark, src.mark, ['turns', 'detonateOn', 'damageOnDetonate', 'refundMana', 'applyOnAbilityHit', 'detonateNeedsDamage', 'areaPick']);
   }
   return Object.keys(out).length ? out : undefined;
 }
@@ -1287,6 +1496,7 @@ export type VariantDraft = {
   cost: string;
   resource: string;
   damageType: string;
+  damageFlat: string;
   ap: string;
   ad: string;
   adSource: DamageScalingSource | '';
@@ -1298,10 +1508,12 @@ export type VariantDraft = {
   hpAdPer100: string;
   hpAdPer: string;
   hpAdSource: HpAdScalingSource | '';
+  hpCapNonChampion?: string;
   effects: EffectDraft[];
   cooldown: string;
   effectDuration: string;
-  effectTarget: 'self' | 'enemy' | '';
+  /** 'none' = esta fase no pone efecto (noEffect). */
+  effectTarget: 'self' | 'enemy' | 'none' | '';
   effectName: string;
   area: AreaPattern | null;
   requiresStacks: boolean;
@@ -1340,6 +1552,7 @@ export function abilityToDraft(ability: Ability | null): AbilityDraft {
     learned: ability?.learned === true,
     cost: ability?.cost ?? '',
     damageType: ability?.damage?.type ?? '',
+    damageFlat: formatNumberList(ability?.damage?.flat),
     ap: formatRatioList(ability?.damage?.ap),
     ad: formatRatioList(ability?.damage?.ad),
     adSource: ability?.damage?.adSource ?? 'total',
@@ -1350,6 +1563,7 @@ export function abilityToDraft(ability: Ability | null): AbilityDraft {
     hpFrom: ability?.damage?.hpFrom ?? '',
     hpAdPer100: typeof ability?.damage?.hpAdPer100 === 'number' ? String(ability.damage.hpAdPer100) : '',
     hpAdPer: typeof ability?.damage?.hpAdPer === 'number' ? String(ability.damage.hpAdPer) : '',
+    hpCapNonChampion: typeof ability?.damage?.hpCapNonChampion === 'number' ? String(ability.damage.hpCapNonChampion) : '',
     hpAdSource: ability?.damage?.hpAdSource ?? '',
     hasStacks: ability?.hasStacks === true,
     appliesOnHit: ability?.appliesOnHit === true,
@@ -1383,6 +1597,7 @@ export function variantToDraft(variant: AbilityVariant): VariantDraft {
     cost: variant.cost ?? '',
     resource: variant.resource ?? '',
     damageType: variant.damage?.type ?? '',
+    damageFlat: formatNumberList(variant.damage?.flat),
     ap: formatRatioList(variant.damage?.ap),
     ad: formatRatioList(variant.damage?.ad),
     adSource: variant.damage?.adSource ?? '',
@@ -1397,7 +1612,7 @@ export function variantToDraft(variant: AbilityVariant): VariantDraft {
     effects: effectsToDraft(variant.effect),
     cooldown: typeof variant.cooldown === 'number' ? String(variant.cooldown) : '',
     effectDuration: typeof variant.effectDuration === 'number' ? String(variant.effectDuration) : '',
-    effectTarget: variant.effectTarget ?? '',
+    effectTarget: variant.noEffect ? 'none' : (variant.effectTarget ?? ''),
     effectName: variant.effectName ?? '',
     area: variant.area ? (normalizeArea(variant.area) ?? null) : null,
     requiresStacks: !!variant.requiresStacks,
@@ -1418,6 +1633,7 @@ export const blankVariant = (): VariantDraft => ({
   cost: '',
   resource: '',
   damageType: '',
+  damageFlat: '',
   ap: '',
   ad: '',
   adSource: '',
@@ -1467,7 +1683,7 @@ function parsePositiveNumber(text: string, field: string, minExclusiveZero: bool
 
 function applyHpAdFromDraft(
   damage: AbilityDamage,
-  draft: { hpAdPer100: string; hpAdPer: string; hpAdSource: HpAdScalingSource | '' },
+  draft: { hpAdPer100: string; hpAdPer: string; hpAdSource: HpAdScalingSource | ''; hpCapNonChampion?: string },
   label?: string,
 ): void {
   const prefix = label ? `${label}: ` : '';
@@ -1485,9 +1701,11 @@ function applyHpAdFromDraft(
     1000,
   );
   if (per !== undefined) damage.hpAdPer = per;
-  if (draft.hpAdSource === 'total' || draft.hpAdSource === 'bonus' || draft.hpAdSource === 'itemDiceAvg') {
+  if (draft.hpAdSource === 'total' || draft.hpAdSource === 'bonus' || draft.hpAdSource === 'itemDiceAvg' || draft.hpAdSource === 'hitRoll') {
     damage.hpAdSource = draft.hpAdSource;
   }
+  const cap = parsePositiveNumber(draft.hpCapNonChampion ?? '', `${prefix}el tope contra no campeones tiene que ser un número mayor que 0`, true, 100000);
+  if (cap !== undefined) damage.hpCapNonChampion = cap;
 }
 
 function draftToVariant(draft: VariantDraft, index: number): AbilityVariant {
@@ -1508,6 +1726,8 @@ function draftToVariant(draft: VariantDraft, index: number): AbilityVariant {
   const damage: AbilityDamage = {};
   const type = draft.damageType.trim();
   if (type) damage.type = type;
+  const flatV = parseNumberList(draft.damageFlat, `${label}: el daño base plano`);
+  if (flatV) damage.flat = flatV;
   const ap = parsePercentList(draft.ap, `${label}: el escalado de AP`);
   const ad = parsePercentList(draft.ad, `${label}: el escalado de AD`);
   if (ap) damage.ap = ap;
@@ -1530,7 +1750,8 @@ function draftToVariant(draft: VariantDraft, index: number): AbilityVariant {
   if (cooldown !== undefined) variant.cooldown = cooldown;
   const effectDuration = parseTurns(draft.effectDuration, `${label}: el efecto`);
   if (effectDuration !== undefined) variant.effectDuration = effectDuration;
-  if (draft.effectTarget) variant.effectTarget = draft.effectTarget;
+  if (draft.effectTarget === 'none') variant.noEffect = true;
+  else if (draft.effectTarget) variant.effectTarget = draft.effectTarget;
   const effectName = draft.effectName.trim();
   if (effectName.length > 80) throw new Error(`${label}: el nombre del efecto no puede superar 80 caracteres`);
   if (effectName) variant.effectName = effectName;
@@ -1614,6 +1835,8 @@ export function draftToAbility(draft: AbilityDraft): Ability {
   const damage: AbilityDamage = {};
   const type = draft.damageType.trim();
   if (type) damage.type = type;
+  const flat = parseNumberList(draft.damageFlat, 'El daño base plano');
+  if (flat) damage.flat = flat;
   const ap = parsePercentList(draft.ap, 'El escalado de AP');
   const ad = parsePercentList(draft.ad, 'El escalado de AD');
   const damageBonus = parseBonus(draft.damageBonus);

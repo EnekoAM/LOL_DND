@@ -626,9 +626,11 @@ export async function consumeSpellShields(options: {
   level: number;
   applyEffect: (ids: string[], input: SourcedEffectInput) => void | Promise<void>;
   saveBonuses: (targetId: string, bonuses: CombatBonus[]) => Promise<void>;
-}): Promise<{ blockedIds: string[]; lines: string[] }> {
+}): Promise<{ blockedIds: string[]; lines: string[]; undos: (() => Promise<void>)[] }> {
   const blockedIds: string[] = [];
   const lines: string[] = [];
+  /** Deshacer: vuelve a poner el escudo roto y los bonus de antes del objetivo. */
+  const undos: (() => Promise<void>)[] = [];
   for (const id of options.targetIds) {
     const target = options.participants.find(entry => entry.id === id);
     if (!target) continue;
@@ -642,6 +644,11 @@ export async function consumeSpellShields(options: {
     if (itemShield) {
       const base = (itemShield.source ?? '').slice(ITEM_SPELL_SHIELD_PREFIX.length);
       await options.applyEffect([id], { source: itemShield.source ?? '', name: itemShield.name, duration: 1, restore: { [id]: null } });
+      const prevItemBonuses = target.bonuses ?? [];
+      undos.push(async () => {
+        await options.applyEffect([id], { source: itemShield.source ?? '', name: itemShield.name, duration: 1, restore: { [id]: itemShield } });
+        await options.saveBonuses(id, prevItemBonuses);
+      });
       const itemEffect = activeNamedEffects(participantItems(target), options.effectData).find(effect => effect.base === base || effect.id === base);
       const turns = itemEffect?.itemCooldown ?? itemEffect?.config.cooldown ?? 30;
       const next = setCdMarker(target.bonuses ?? [], `cd:${base}`, turns, `${itemEffect?.name ?? 'Escudo de hechizos'} (roto)`);
@@ -660,6 +667,7 @@ export async function consumeSpellShields(options: {
     const effect = (target.effects ?? []).find(entry => entry.source === `ability:${owned.name}` && (entry.duration ?? 0) > 0);
     if (!effect) continue;
     await options.applyEffect([id], { source: `ability:${owned.name}`, name: effect.name, duration: 1, restore: { [id]: null } });
+    const prevBonuses = target.bonuses ?? [];
     const breakSource = abilityBreakSource(owned.name);
     const extra: CombatBonus[] = [];
     for (const stat of owned.ability.mechanics.learnedStats ?? []) {
@@ -679,10 +687,14 @@ export async function consumeSpellShields(options: {
       const kept = (target.bonuses ?? []).filter(bonus => !(bonus.source ?? '').startsWith(breakSource));
       await options.saveBonuses(id, [...kept, ...extra].slice(-30));
     }
+    undos.push(async () => {
+      await options.applyEffect([id], { source: `ability:${owned.name}`, name: effect.name, duration: 1, restore: { [id]: effect } });
+      if (extra.length) await options.saveBonuses(id, prevBonuses);
+    });
     blockedIds.push(id);
-    lines.push(`${target.name}: «${shield.status}» (${owned.seal} «${owned.name}») bloquea la habilidad y se rompe`);
+    lines.push(`${target.name}: «${shield.status}» (${owned.seal} «${owned.name}») bloquea la habilidad y se rompe${extra.length ? ` · ${extra.map(bonus => `+${bonus.amount} ${bonus.stat}`).join(', ')} extra ${shield.breakTurns} t. (× ${shield.learnedMultiplier} lo de tenerla aprendida)` : ''}`);
   }
-  return { blockedIds, lines };
+  return { blockedIds, lines, undos };
 }
 
 export function expiredPendingByPrefix(before: CombatBonus[] | undefined, after: CombatBonus[] | undefined, prefix: string): CombatBonus[] {

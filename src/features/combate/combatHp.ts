@@ -67,7 +67,7 @@ export function participantHpPools(participant: CombatParticipant): { current: n
 }
 
 /** Daño aplicado a un objetivo del combate (con su Deshacer exacto). */
-export type TargetDamage = { name: string; before: number; after: number; absorbed: number; undo: () => Promise<void> };
+export type TargetDamage = { name: string; before: number; after: number; absorbed: number; undo: () => Promise<void>; /** Daño que llegó (antes de las reducciones del objetivo). */ sent?: number; /** Daño que se aplicó tras reducciones / amplificaciones (antes de escudos). */ taken?: number };
 /** amount: daño fijo, o función de la vida actual del objetivo (p. ej. 9% de la vida actual). */
 export type DamageAmount = number | ((currentHp: number) => number);
 export type DamageApplyOpts = {
