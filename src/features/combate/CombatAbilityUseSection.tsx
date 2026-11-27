@@ -3,6 +3,7 @@ import { useSyncExternalStore } from 'react';
 import { BASIC_MAX_RANK, MILESTONE_RANKS, ULT_MAX_RANK, milestoneRank, normalizeRanks, type RankedSlot } from '../../data/abilityRanks';
 import { bonusAbilityPoints } from '../../data/permanentStacks';
 import { ABILITY_KEYS, findAbilityRef, type Ability, type Champion } from '../../data/champions';
+import { kitReducedLabel, kitReducedTitle, playerSlotAbility } from '../../data/passiveKit';
 import { participantChampion, participantNpc, type CombatNpcSheet } from '../../data/combatSheet';
 import { applyAaMark, applyEnemyUltimateTraits, auraToggleBonus, cannotAct, cannotUseAbilities, captureEffect, captureSource, extraManaFromAuras, formidableAaBonus, forcedTargetId, guardEffect, isCaptured, isEnemyOf, isInAura, isPackTacticsOn, packTacticsHitBonus, packTacticsToggleBonus, tauntEffect } from '../../data/combatTraits';
 import type { CombatBonus, CombatEffect, CombatParticipant, SourcedEffectInput } from '../../data/combat';
@@ -12,6 +13,7 @@ import { participantHp, participantHpPools } from './combatHp';
 import { innateCdSource, innateShieldSource, pendingHealSource, reduceInnateCooldowns } from './innateShield';
 import { CHIP_ICON, fmt, rollText, type ResultChip } from './combatResult';
 import { logCombat } from './combatConsole';
+import { recordCombatSummary, runWithCombatSummary } from './combatSummary';
 import { critMultiplier, defenseLine } from './combatMitigation';
 import { permanentStackSaver } from '../../data/permanentStacks';
 import { useNamedEffectDescriptions } from '../../data/namedEffectDescriptions';
@@ -166,7 +168,7 @@ function playerRows(player: Player, level: number): AbilityRow[] {
       key,
       seal: key,
       name: ref.ability.name,
-      ability: ref.ability,
+      ability: playerSlotAbility(player, slot, ref.ability),
       image: ref.image,
       rank: Math.max(0, stored),
       maxRank: cap,
@@ -666,7 +668,8 @@ export default function CombatAbilityUseSection({
     }
   };
 
-  const explodeDeathBurst = async (row: AbilityRow) => {
+  const explodeDeathBurst = (row: AbilityRow) => runWithCombatSummary(participant.name, `${row.seal} \u00ab${row.name}\u00bb`, () => explodeDeathBurstRun(row));
+  const explodeDeathBurstRun = async (row: AbilityRow) => {
     if (locked || !onBonusesSave) return;
     const burst = row.ability.mechanics?.deathBurst;
     const marker = abilityDeathBurst(participant.bonuses, row.name);
@@ -691,7 +694,8 @@ export default function CombatAbilityUseSection({
   };
 
   /** Gasta coste / CD / fase / acción, tira el daño una vez y lo aplica a los objetivos (vacío = a nadie). */
-  const runAbility = async (row: AbilityRow, chosenPhase: number | undefined, targetIds: string[]) => {
+  const runAbility = (row: AbilityRow, chosenPhase: number | undefined, targetIds: string[]) => runWithCombatSummary(participant.name, `${row.seal} \u00ab${row.name}\u00bb`, () => runAbilityRun(row, chosenPhase, targetIds));
+  const runAbilityRun = async (row: AbilityRow, chosenPhase: number | undefined, targetIds: string[]) => {
     pendingCcGrants.length = 0;
     cancelPicking();
     if (locked) return;
@@ -800,11 +804,11 @@ export default function CombatAbilityUseSection({
         abilityLog.push(...abilityRollAmpLines(result));
         abilityChips.push(...abilityRollAmpChips(result));
         abilityLog.push(
-          `Daño${ability.damage?.type ? ` ${ability.damage.type}` : ''} (rango ${row.rank}) = ${result.contributions.map(entry =>
-            `${fmt(entry.scaling * 100)}% ${entry.stat.toUpperCase()} ${entry.source === 'bonus' ? 'bonus' : 'total'} (${rollText(entry.roll)}${entry.amp.bonus ? ` + ${fmt(entry.amp.bonus)} (\u00edtems) = ${fmt(entry.amp.total)}` : ''}) = ${fmt(entry.damage)}`).join(' + ')}${result.flat ? `${result.contributions.length ? ' + ' : ''}${fmt(result.flat)} base plana` : ''} → ${fmt(result.total)}`,
+          abilityRollLine(ability.damage?.type, row.rank, result),
           ...(critical && noCrit ? [`CRÍTICO sin daño extra (P «${noCrit}»: los críticos no hacen daño extra) → ${fmt(damageTotal)}`] : []),
           ...(critical && !noCrit ? [`CRÍTICO: ${fmt(result.total)} × DAÑO CRÍT ${fmt(mult)} = ${fmt(result.total * mult)}${damageTotal !== result.total * mult ? ` → ${fmt(damageTotal)} (redondeo ↑)` : ''}`] : []),
         );
+        if (critical && !noCrit) recordCombatSummary({ kind: 'roll', text: `\u{1F4A5} Cr\u00edtico: ${fmt(result.total)} \u00d7 ${fmt(mult)} (da\u00f1o cr\u00edt.) \u2192 ${fmt(damageTotal)}` });
         if (critical) abilityChips.push({ kind: 'crit', text: noCrit ? 'CRÍTICO sin daño' : 'CRÍTICO', title: noCrit ? `${noCrit}: los críticos no hacen daño extra` : `× ${fmt(mult)} (DAÑO CRÍT)` });
         abilityStats = stats as Record<string, unknown>;
       } catch (caught) {
@@ -1197,7 +1201,9 @@ export default function CombatAbilityUseSection({
                 dealt += adPart + rest;
                 scalingNote = `${fmt(adRatio * 100)} % de la ${hitAdRoll.text} (${fmt(hitAdRoll.value)}) = ${fmt(adPart)}${rest ? ` + AP ${fmt(rest)}` : ''}`;
               } else {
-                dealt += rollAbilityDamageFor(participant, dmg, stats, owner.rank).total;
+                const atMax = rollAbilityDamageFor(participant, dmg, stats, owner.rank);
+                dealt += atMax.total;
+                log.push(abilityRollLine(dmg.type, owner.rank, atMax, `${owner.seal} \u00ab${owner.name}\u00bb (al m\u00e1ximo)`));
               }
             } catch (caught) {
               log.push(`${owner.seal} «${owner.name}»: daño al máximo a mano (${caught instanceof Error ? caught.message : 'no se pudo calcular'})`);
@@ -1822,6 +1828,15 @@ export default function CombatAbilityUseSection({
     const resist = statNum(kind === 'physical' ? ctx?.ctx.stats.ac : ctx?.ctx.stats.mr);
     return [defenseLine(kind, target.name, resist, stats, packTacticsHitBonus(participant.bonuses))];
   }).flat().filter(Boolean);
+  /** «Daño mágico (rango 2) = 35% de la tirada de AP (3d6 [4, 6, 2] = 12) = 4,2 + 4 base plana → 8,2» (también va a la ventana de resumen). */
+  const abilityRollLine = (type: string | undefined, rank: number, result: ReturnType<typeof rollAbilityDamageFor>, prefix?: string): string => {
+    const word = type ? formatDamageType(type).replace(/^da\u00f1o\s*/i, '') : '';
+    const parts = result.contributions.map(entry => `${fmt(entry.scaling * 100)}% de la tirada de ${entry.stat.toUpperCase()}${entry.source === 'bonus' ? ' bonus' : ''} (${rollText(entry.roll)}${entry.amp.bonus ? ` + ${fmt(entry.amp.bonus)} de \u00edtems = ${fmt(entry.amp.total)}` : ''}) = ${fmt(entry.damage)}`);
+    if (result.flat) parts.push(`${fmt(result.flat)} base plana`);
+    const text = `${prefix ? `${prefix}: ` : ''}Da\u00f1o${word ? ` ${word}` : ''} (rango ${rank}) = ${parts.join(' + ')} \u2192 ${fmt(result.total)}`;
+    recordCombatSummary({ kind: 'roll', text });
+    return text;
+  };
   const hpLine = (damage: { name: string; before: number; after: number; absorbed: number; sent?: number; taken?: number } | null): string[] =>
     damage && damage.name && !damage.name.includes(', ')
       ? [`${damage.name}: vida ${fmt(damage.before)} → ${fmt(damage.after)}${damage.absorbed ? ` (${fmt(damage.absorbed)} a escudo / vida temporal)` : ''}${typeof damage.sent === 'number' && typeof damage.taken === 'number' && damage.taken !== damage.sent ? ` · recibe ${fmt(damage.taken)} de ${fmt(damage.sent)} (sus reducciones / amplificaciones: líneas aparte)` : ''}${damage.before > 0 && damage.after <= 0 ? ' · ¡derrotado!' : ''}`]
@@ -2526,7 +2541,8 @@ export default function CombatAbilityUseSection({
     row.ability.mechanics?.castPool?.delayTurns ? (participant.bonuses ?? []).find(bonus => bonus.source === pendingHealSource(row.name)) : undefined;
 
   /** «Curar ahora»: aplica la cura pendiente al lanzador y a los aliados marcados y quita los marcadores. */
-  const healNow = async (row: AbilityRow) => {
+  const healNow = (row: AbilityRow) => runWithCombatSummary(participant.name, `${row.seal} \u00ab${row.name}\u00bb`, () => healNowRun(row));
+  const healNowRun = async (row: AbilityRow) => {
     const marker = pendingHeal(row);
     if (!marker || !isAdmin || busy) return;
     setBusy(true);
@@ -2583,7 +2599,8 @@ export default function CombatAbilityUseSection({
   };
 
   /** «Detonar»: aplica el daño y los efectos del área retrasada y quita el marcador. Sin coste ni acción. */
-  const detonateTrap = async (row: AbilityRow, targetIds: string[]) => {
+  const detonateTrap = (row: AbilityRow, targetIds: string[]) => runWithCombatSummary(participant.name, `${row.seal} \u00ab${row.name}\u00bb`, () => detonateTrapRun(row, targetIds));
+  const detonateTrapRun = async (row: AbilityRow, targetIds: string[]) => {
     const marker = abilityTrap(participant.bonuses, row.name);
     if (!marker || !isAdmin || busy) return;
     const ability = activeAbility(row);
@@ -2610,8 +2627,7 @@ export default function CombatAbilityUseSection({
           chips.push(...abilityRollAmpChips(result));
           headline = `${row.seal} «${row.name}»: detonar · ${fmt(damageTotal)}${ability.damage?.type ? ` ${ability.damage.type}` : ''}`;
           abilityLog.push(
-            `Daño${ability.damage?.type ? ` ${ability.damage.type}` : ''} (rango ${row.rank}) = ${result.contributions.map(entry =>
-              `${fmt(entry.scaling * 100)}% ${entry.stat.toUpperCase()} ${entry.source === 'bonus' ? 'bonus' : 'total'} (${rollText(entry.roll)}${entry.amp.bonus ? ` + ${fmt(entry.amp.bonus)} (\u00edtems) = ${fmt(entry.amp.total)}` : ''}) = ${fmt(entry.damage)}`).join(' + ')}${result.flat ? `${result.contributions.length ? ' + ' : ''}${fmt(result.flat)} base plana` : ''} → ${fmt(result.total)}`,
+            abilityRollLine(ability.damage?.type, row.rank, result),
           );
         }
       }
@@ -2863,7 +2879,9 @@ export default function CombatAbilityUseSection({
     return !!sheet && (sheet.kind === 'monstruo' || sheet.largeMonster === true || sheet.epicMonster === true);
   };
 
-  const basicAttack = async (target: CombatParticipant | null) => {
+  // Cada acción abre la ventana «Qué ha pasado» al terminar (daño, curas, efectos de todo lo que dispara).
+  const basicAttack = (target: CombatParticipant | null) => runWithCombatSummary(participant.name, target ? `Ataque b\u00e1sico \u2192 ${target.name}` : 'Ataque b\u00e1sico', () => basicAttackRun(target));
+  const basicAttackRun = async (target: CombatParticipant | null) => {
     pendingCcGrants.length = 0;
     const attackLevel = player ? level : champion ? championDamageContext(champion, extra).level : level;
     setAttackPick(false);
@@ -2942,6 +2960,7 @@ export default function CombatAbilityUseSection({
         ...dice,
       ].filter(Boolean).join(' · ');
       aaRollLineAt = mainLog.length;
+      recordCombatSummary({ kind: 'roll', text: `Ataque b\u00e1sico: tirada de AD (${String(source)}) ${rollText(roll)}${aaAmp.bonus ? ` + ${fmt(aaAmp.bonus)} de \u00edtems = ${fmt(rolledTotal)}` : ''}` });
       mainLog.push(
         `Daño físico (AD ${String(source)}): ${rollText(roll)}${aaAmp.bonus ? ` + ${fmt(aaAmp.bonus)} (\u00edtems) = ${fmt(rolledTotal)}` : ''}`,
         ...rollAmpLines(aaAmp),
@@ -2951,6 +2970,7 @@ export default function CombatAbilityUseSection({
         ...(critical && !noCrit ? [`CRÍTICO: ${fmt(normal)} × DAÑO CRÍT ${fmt(mult)} = ${fmt(normal * mult)}${total !== normal * mult ? ` → ${fmt(total)} (redondeo ↑)` : ''} (los efectos de impacto no critean)`] : []),
       );
       critChips.push(...rollAmpChips(aaAmp), ...aaMods.chips);
+      if (critical && !noCrit) recordCombatSummary({ kind: 'roll', text: `\u{1F4A5} Cr\u00edtico: ${fmt(normal)} \u00d7 ${fmt(mult)} (da\u00f1o cr\u00edt.) \u2192 ${fmt(total)}` });
       if (empAaLine) mainLog.push(empAaLine);
       if (forced) critChips.push({ kind: 'buff', text: `${forced.name} ${fmt(forced.pct)}% cr\u00edt.`, title: `AA cr\u00edtico forzado: \u00d7 ${fmt(mult)} (DA\u00d1O CR\u00cdT ${fmt(fullMult)})` });
       if (critical) critChips.push({ kind: 'crit', text: noCrit ? 'CRÍTICO sin daño' : 'CRÍTICO', title: noCrit ? `${noCrit}: los críticos no hacen daño extra` : `× ${fmt(mult)} (DAÑO CRÍT)` });
@@ -3195,6 +3215,7 @@ export default function CombatAbilityUseSection({
               try {
                 const rolled = rollAbilityDamageFor(participant, owner.ability.damage!, stats, owner.rank);
                 if (rolled.total > 0 && onTargetDamage) {
+                  empLog.push(abilityRollLine(owner.ability.damage?.type, owner.rank, rolled, `${owner.seal} \u00ab${owner.name}\u00bb (AA potenciado)`));
                   const extra = await applyToTargets(owner, owner.ability, rolled.total, [target.id, ...extraIds], [], empLog, { skipEffects: true, lifeSteal: false });
                   void extra;
                   empLog.push(`${owner.seal} «${owner.name}»: AA potenciado ${fmt(rolled.total)}${owner.ability.damage?.type ? ` ${owner.ability.damage.type}` : ''} → ${target.name}`);
@@ -3301,6 +3322,7 @@ export default function CombatAbilityUseSection({
                 // critScales: el daño extra del AA armado también se multiplica por el crítico del AA.
                 const critBoost = !!armed.critScales && aaCritMult > 1;
                 const armedTotal = critBoost ? Math.ceil(rolled.total * aaCritMult) : rolled.total;
+                if (rolled.total > 0) armLog.push(abilityRollLine(armed.type, owner.rank, rolled, `${owner.seal} \u00ab${owner.name}\u00bb (AA armado)`));
                 if (armedTotal > 0 && onTargetDamage) {
                   const extra = await applyToTargets(owner, { ...owner.ability, effect: armed.effect, effectName: armed.effectName, effectDuration: armed.effectDuration, effectTarget: applyEffectNow ? 'enemy' : owner.ability.effectTarget }, armedTotal, [target.id], applyEffectNow ? [target.id] : [], armLog, applyEffectNow ? undefined : { skipEffects: true, lifeSteal: false });
                   kills = [...new Set([...kills, ...extra])];
@@ -3411,6 +3433,7 @@ export default function CombatAbilityUseSection({
           try {
             const rolled = rollAbilityDamageFor(participant, { type: wave.type ?? 'magic', ad: wave.ad, ap: wave.ap, adSource: wave.adSource, apSource: wave.apSource }, waveStats, owner.rank);
             if (rolled.total > 0 && onTargetDamage) {
+              waveLog.push(abilityRollLine(wave.type ?? 'magic', owner.rank, rolled, `${owner.seal} \u00ab${owner.name}\u00bb (oleada)`));
               const typ = wave.type === 'true' ? 'verdadero' : wave.type === 'physical' ? 'físico' : 'mágico';
               const more = await applyToTargets(owner, { ...owner.ability, damage: { ...(owner.ability.damage ?? {}), type: typ } }, rolled.total, [target.id], [], waveLog, { skipEffects: true, lifeSteal: false });
               kills = [...new Set([...kills, ...more])];
@@ -3481,6 +3504,7 @@ export default function CombatAbilityUseSection({
             try {
               const rolled = rollAbilityDamageFor(participant, owner.ability.damage!, stats, owner.rank);
               if (rolled.total > 0 && onTargetDamage) {
+                next.log.push(abilityRollLine(owner.ability.damage?.type, owner.rank, rolled, `${owner.seal} \u00ab${owner.name}\u00bb (detonaci\u00f3n)`));
                 await applyToTargets(owner, owner.ability, rolled.total, [who.id], [], next.log, { skipEffects: true, lifeSteal: false });
                 next.log.push(`${owner.seal} «${owner.name}»: detonación ${fmt(rolled.total)}${owner.ability.damage?.type ? ` ${owner.ability.damage.type}` : ''} → ${who.name}${mark.areaPick && owner.ability.area ? ' (eliges a quién más alcanza la explosión)' : ''}`);
                 next.chips.push({ kind: 'buff', text: `Marca ${fmt(rolled.total)}`, title: `${owner.name} → ${who.name}` });
@@ -4134,10 +4158,11 @@ export default function CombatAbilityUseSection({
                     area={row.ability.area}
                     onHit={row.ability.appliesOnHit === true}
                     passiveBonus={passiveBonusBadge(row.ability, row.name, row.rank, { level, playerStacks: player?.stacks, bonuses: participant.bonuses })}
-                    badge={resolved || costLabel ? (
+                    badge={resolved || costLabel || row.ability.kitReduced ? (
                       <span className="spell__badge-row">
                         {resolved && <ResourceChip resource={resolved.id} inherited={resolved.inherited} />}
                         {costLabel && <AbilityCost text={costLabel} resource={resolved?.id} />}
+                        {row.ability.kitReduced && <span className="spell__kit-badge" title={kitReducedTitle(row.ability)}>{kitReducedLabel(row.ability)}</span>}
                       </span>
                     ) : undefined}
                     footerAction
@@ -4347,6 +4372,7 @@ export default function CombatAbilityUseSection({
                 </span>
                 <span className="combat-panel__tracker-badges">
                   {costLabel && <span className={cx('combat-panel__badge', 'ability-cost', costResource && `ability-cost--${costResource}`)} title="Coste">{costLabel}</span>}
+                  {row.ability.kitReduced && <span className="combat-panel__badge combat-panel__badge--kit" title={kitReducedTitle(row.ability)}>{kitReducedLabel(row.ability)}</span>}
                   {state.effectRemaining > 0 && (
                     <span className="combat-panel__badge combat-panel__badge--effect" title="Efecto">
                       Efecto {state.effectRemaining}

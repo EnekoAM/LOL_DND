@@ -8,6 +8,7 @@ import type { EffectRule } from '../../data/effectBonus';
 import { PLAYERS, PLAYER_ABILITY_SLOTS } from '../../data/players';
 import type { ActiveNamedEffect } from './effectRules';
 import { abilityPassiveBonuses } from '../players/abilityPassiveStats';
+import { playerSlotAbility } from '../../data/passiveKit';
 
 /** Habilidad que tiene el participante, con su rango (0 = sin aprender; la pasiva siempre ≥ 1). */
 export type OwnedAbility = { seal: string; name: string; ability: Ability; rank: number };
@@ -42,7 +43,7 @@ export function participantAbilities(participant: CombatParticipant, level: numb
       const ref = name ? findAbilityRef(name) : null;
       if (!ref) continue;
       const rank = slot === 'P' ? Math.max(1, milestoneRank(level)) : Math.max(0, ranks[slot as RankedSlot] ?? 0);
-      out.push({ seal: key, name: ref.ability.name, ability: ref.ability, rank });
+      out.push({ seal: key, name: ref.ability.name, ability: playerSlotAbility(player, slot, ref.ability), rank });
     }
     return out;
   }

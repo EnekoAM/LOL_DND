@@ -78,6 +78,8 @@ export type Ability = {
   appliesOnHit?: boolean;
   /** Mecánicas de combate (cargas, cargas por impacto, buff al activar, estado de la pasiva…). */
   mechanics?: AbilityMechanics;
+  /** Solo en memoria: pasiva reducida porque el player no tiene el kit completo (passiveKit.ts). No se guarda. */
+  kitReduced?: { owned: number; total: number; champion: string };
 };
 
 /** Fase alternativa de una habilidad (Q de Aatrox, Riven, básicas de Hwei…). */

@@ -2,6 +2,7 @@ import { milestoneRank, normalizeRanks, type RankedSlot } from '../../data/abili
 import { bonusAbilityPoints } from '../../data/permanentStacks';
 import { rankValue, readPermanentAbilityStacks, totalRangeBonus } from '../../data/abilityMechanics';
 import { findAbilityRef, type Ability } from '../../data/champions';
+import { playerSlotAbility } from '../../data/passiveKit';
 import type { CombatBonus } from '../../data/combat';
 import { partyLevel } from '../../data/party';
 import { PLAYER_ABILITY_SLOTS, type Player } from '../../data/players';
@@ -68,7 +69,7 @@ export function playerAbilityPassives(player: Player, level: number = partyLevel
     const ref = findAbilityRef(player.abilities?.[slot] ?? null);
     if (!ref) continue;
     const rank = slot === 'P' ? Math.max(1, milestoneRank(level)) : Math.max(0, ranks[slot as RankedSlot] ?? 0);
-    const bonuses = abilityPassiveBonuses(ref.ability, ref.ability.name, rank, { level, playerStacks: player.stacks });
+    const bonuses = abilityPassiveBonuses(playerSlotAbility(player, slot, ref.ability), ref.ability.name, rank, { level, playerStacks: player.stacks });
     if (!bonuses.length) continue;
     const line = emptyStatLine();
     for (const bonus of bonuses) line[bonus.stat] = round((Number(line[bonus.stat]) || 0) + bonus.amount, 1000);

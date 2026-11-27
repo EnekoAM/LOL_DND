@@ -207,6 +207,26 @@ export type AbilityMechanics = {
   protect?: AbilityProtect;
   /** Rasgos genéricos de combate (captura, auras, Duro, R enemiga…). */
   combatTraits?: CombatTraits;
+  /** Pasiva: versión reducida cuando el player no tiene el kit completo del campeón (sin configurar = 50 % y un objetivo). */
+  reducedKit?: AbilityReducedKit;
+};
+
+/** Versión reducida de una pasiva con el kit incompleto (passiveKit.ts). */
+export type AbilityReducedKit = {
+  /** Sin versión reducida: siempre al 100 %. */
+  off?: boolean;
+  /** % de los valores (daño, curación, escudo, stats…). Ausente = 50. */
+  valuePct?: number;
+  /** Área / objetivos extra → un solo objetivo. Ausente = sí. */
+  singleTarget?: boolean;
+  /** % de las duraciones en turnos (mín. 1). Ausente = 100. */
+  durationPct?: number;
+  /** % de las cargas máximas (mín. 1). Ausente = 100. */
+  stacksPct?: number;
+  /** % de los enfriamientos / recargas (100–300; 150 = un 50 % más largos). Ausente = 100. */
+  cooldownPct?: number;
+  /** Lo que cambia además (texto, a mano). */
+  note?: string;
 };
 
 /** Contador de cargas que posee esta habilidad. */

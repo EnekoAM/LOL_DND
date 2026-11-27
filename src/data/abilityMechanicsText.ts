@@ -2,6 +2,7 @@ import type { Ability, AbilityDamage } from './champions';
 import { stacksOnAa, stacksOnAbilityHit, type AbilityMechanics, type AbilitySelfStatus, type AbilityStackHeal } from './abilityMechanics';
 import { describeCombatTraits } from './combatTraits';
 import { phaseLabel } from './abilityVariants';
+import { reducedKitSummaryLine } from './passiveKit';
 
 /**
  * «Mecánicas de combate» en frases claras (ficha de la habilidad y resumen del editor).
@@ -147,7 +148,9 @@ export function mechanicsSummary(mechanics: AbilityMechanics | undefined, abilit
   const prev = rankNote;
   rankNote = opts?.byLevel ? ' (según el nivel)' : ' (según el rango)';
   try {
-    return mechanicsSummaryInner(mechanics, ability);
+    const lines = mechanicsSummaryInner(mechanics, ability);
+    const kit = reducedKitSummaryLine(mechanics, ability, !!opts?.byLevel);
+    return kit && (lines.length || ability?.kitReduced || mechanics?.reducedKit) ? [...lines, kit] : lines;
   } finally {
     rankNote = prev;
   }

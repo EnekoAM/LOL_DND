@@ -214,7 +214,7 @@
   line-height: 1.2;
   color: var(--ink);
   text-shadow: 0 1px 0 #000;
-  overflow-wrap: break-word;
+  overflow-wrap: anywhere;
   word-break: normal;
 }
 

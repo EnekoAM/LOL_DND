@@ -16,6 +16,8 @@ import { participantAbilities } from './abilityRules';
 import { takedownRecastGrants } from '../../data/abilityMechanics';
 import CombatTargetPicker from './CombatTargetPicker';
 import CombatPromptHost from './CombatPromptHost';
+import AttackSummaryHost from './AttackSummaryHost';
+import { recordCombatSummary, registerSummarySnapshot } from './combatSummary';
 import CombatHitCheck from './CombatHitCheck';
 import CombatNotes from './CombatNotes';
 import {
@@ -483,6 +485,20 @@ export default function Combate() {
       taken: Math.floor(amount) + deferredStored,
       undo: async () => { await save(prev.current, prev.tempHp, prev.shield, prev.physicalShield, prev.magicShield); await restoreGrants(); await restoreDefer(); for (const undoLink of linkUndos) await undoLink(); },
     };
+    // Resumen de la acción en curso (ventana «Qué ha pasado»).
+    recordCombatSummary({
+      kind: 'damage',
+      targetId,
+      target: target.name,
+      sent,
+      taken: Math.floor(amount) + deferredStored,
+      absorbed: result.absorbed,
+      before: prev.current,
+      after: next.actualHp,
+      ...(opts?.damageType ? { type: opts.damageType } : {}),
+      ...(opts?.critical ? { crit: true } : {}),
+      source: opts?.dot || deferredTick ? 'dot' : opts?.fromAutoAttack ? 'aa' : opts?.fromAbility ? 'ability' : opts?.fromRule ? 'extra' : 'other',
+    });
     // \u00abCura % del da\u00f1o del aliado vinculado\u00bb (Sacrificio): el portador se cura del da\u00f1o (tras mitigaciones) que su vinculado hace.
     if (attacker && attacker.id !== targetId && !deferredTick) {
       const dealt = Math.floor(amount) + deferredStored;
@@ -784,6 +800,7 @@ export default function Combate() {
         bump();
       };
       await saveTyped(before + amount);
+      recordCombatSummary({ kind: 'shield', targetId: participantId, target: self.name, amount });
       return () => saveTyped(before);
     }
     const next = kind === 'heal'
@@ -797,6 +814,8 @@ export default function Combate() {
       bump();
     };
     await save(next.current, next.shield);
+    if (kind === 'heal') recordCombatSummary({ kind: 'heal', targetId: participantId, target: self.name, amount: next.current - pools.current, before: pools.current, after: next.current });
+    else if (next.shield !== pools.shield) recordCombatSummary({ kind: 'shield', targetId: participantId, target: self.name, amount: next.shield - pools.shield });
     return () => save(pools.current, pools.shield);
   };
 
@@ -1974,9 +1993,20 @@ export default function Combate() {
   // En combate la ficha va en el área central: la elegida o, si no, la del turno.
   const viewed = state.active ? (selected ?? current ?? ordered[0] ?? null) : null;
 
+  // Resumen de acciones: CA / RM de cada uno (con sus bonus del combate) antes y después del ataque.
+  useEffect(() => registerSummarySnapshot(() => {
+    const level = partyLevel();
+    const num = (value: unknown): number => { const parsed = typeof value === 'number' ? value : Number(value); return Number.isFinite(parsed) ? parsed : NaN; };
+    return Object.fromEntries(stateRef.current.participants.map(p => {
+      const ctx = participantContext(p, level);
+      return [p.id, { name: p.name, ac: num(ctx?.ctx.stats.ac), mr: num(ctx?.ctx.stats.mr) }];
+    }));
+  }));
+
   return (
     <div className={cx('combat-page', state.active && 'combat-page--active')}>
       <CombatPromptHost />
+      <AttackSummaryHost />
       <header className="combat-page__head">
         {!state.active && (
           <div>

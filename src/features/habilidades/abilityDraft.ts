@@ -214,6 +214,14 @@ export type MechanicsDraft = {
   selfStatusPct: string;
   selfStatusFixedAttacks: string;
   noAction: boolean;
+  /** Pasiva con el kit incompleto: por defecto (50 % y un objetivo), personalizada o sin reducir. */
+  reducedKitMode: 'default' | 'custom' | 'off';
+  reducedKitValuePct: string;
+  reducedKitSingleTarget: boolean;
+  reducedKitDurationPct: string;
+  reducedKitStacksPct: string;
+  reducedKitCooldownPct: string;
+  reducedKitNote: string;
   poolFlat: string;
   poolFlatByLevel: boolean;
   poolDelay: string;
@@ -544,6 +552,13 @@ export function mechanicsToDraft(mechanics: AbilityMechanics | undefined): Mecha
     selfStatusLol: mechanics?.selfStatus?.lol === true,
     selfStatusFixedAttacks: mechanics?.selfStatus?.fixedAttacks ? String(mechanics.selfStatus.fixedAttacks) : '',
     noAction: mechanics?.noAction === true,
+    reducedKitMode: mechanics?.reducedKit?.off ? 'off' : mechanics?.reducedKit ? 'custom' : 'default',
+    reducedKitValuePct: String(mechanics?.reducedKit?.valuePct ?? 50),
+    reducedKitSingleTarget: mechanics?.reducedKit?.singleTarget ?? true,
+    reducedKitDurationPct: String(mechanics?.reducedKit?.durationPct ?? 100),
+    reducedKitStacksPct: String(mechanics?.reducedKit?.stacksPct ?? 100),
+    reducedKitCooldownPct: String(mechanics?.reducedKit?.cooldownPct ?? 100),
+    reducedKitNote: mechanics?.reducedKit?.note ?? '',
     poolFlat: list(mechanics?.castPool?.flat),
     poolFlatByLevel: mechanics?.castPool?.flatByLevel === true,
     poolDelay: mechanics?.castPool?.delayTurns ? String(mechanics.castPool.delayTurns) : '',
@@ -797,7 +812,7 @@ const KNOWN_MECHANICS_KEYS = [
   'evolve', 'recastOnTakedown', 'armedAa', 'armArmedAa', 'resistShred', 'aaOnHit', 'costStacks',
   'deathBurst', 'damageLowHp', 'onAbilityUse', 'resetSectorShots', 'strikes', 'mark', 'cleanse',
   'returnStrike', 'takedownHeal', 'levelThresholds', 'protect', 'combatTraits', 'hitStatus', 'conditionalStats', 'markOnHit',
-  'allyAura', 'noEffectLock',
+  'allyAura', 'noEffectLock', 'reducedKit',
 ] as const;
 
 function preserveUnknownKeys<T extends object>(next: T, prev: object | undefined, known: readonly string[]): T {
@@ -1052,6 +1067,19 @@ export function draftToMechanics(draft: MechanicsDraft): AbilityMechanics | unde
     if (draft.selfStatusLol && (stat === 'ad' || stat === 'ap')) out.selfStatus.lol = true;
   }
   if (draft.noAction) out.noAction = true;
+  if (draft.reducedKitMode === 'off') out.reducedKit = { off: true };
+  else if (draft.reducedKitMode === 'custom') {
+    const reducedKit: NonNullable<AbilityMechanics['reducedKit']> = {
+      valuePct: mechInt(draft.reducedKitValuePct, 'Kit incompleto: % de los valores', 0, 100, 50),
+      singleTarget: draft.reducedKitSingleTarget,
+      durationPct: mechInt(draft.reducedKitDurationPct, 'Kit incompleto: % de las duraciones', 0, 100, 100),
+      stacksPct: mechInt(draft.reducedKitStacksPct, 'Kit incompleto: % de las cargas máximas', 0, 100, 100),
+    };
+    const cooldownPct = mechInt(draft.reducedKitCooldownPct, 'Kit incompleto: % de los enfriamientos', 100, 300, 100);
+    if (cooldownPct !== 100) reducedKit.cooldownPct = cooldownPct;
+    if (draft.reducedKitNote.trim()) reducedKit.note = draft.reducedKitNote.trim().slice(0, 300);
+    out.reducedKit = reducedKit;
+  }
   if (draft.noEffectLock) out.noEffectLock = true;
   if (draft.allyAura) {
     const values = mechList(draft.allyAuraValues, 'Aura: valor por rango', false);

@@ -764,6 +764,29 @@ export default function MechanicsFields({ draft, slot, disabled, onChange }: Pro
         )}
       </Section>
 
+      {slot === 'P' && (
+        <Section title="Versión reducida (kit incompleto)" hint="Si el player lleva esta pasiva sin tener todas las habilidades de su campeón (P + Q/W/E/R), va reducida. Sin tocar nada: valores al 50 % y solo un objetivo." used={draft.reducedKitMode === 'default' ? 0 : 1}>
+          <label className="hab-field">
+            <span>Con el kit incompleto</span>
+            <select className="hab-field__input" value={draft.reducedKitMode} disabled={disabled} onChange={e => onChange({ reducedKitMode: e.target.value as MechanicsDraft['reducedKitMode'] })}>
+              <option value="default">Por defecto (valores al 50 %, solo un objetivo)</option>
+              <option value="custom">Personalizada</option>
+              <option value="off">Sin reducir (siempre al 100 %)</option>
+            </select>
+          </label>
+          {draft.reducedKitMode === 'custom' && (
+            <>
+              <Field label="% de los valores (daño, curación, escudo, stats…)" value={draft.reducedKitValuePct} placeholder="50" onChange={reducedKitValuePct => onChange({ reducedKitValuePct })} />
+              <Toggle on={draft.reducedKitSingleTarget} label="Área → un solo objetivo" disabled={disabled} title="Quita el área, los objetivos cercanos / extra, «todos los enemigos» y las cadenas" onClick={() => onChange({ reducedKitSingleTarget: !draft.reducedKitSingleTarget })} />
+              <Field label="% de las duraciones en turnos (mín. 1)" value={draft.reducedKitDurationPct} placeholder="100" onChange={reducedKitDurationPct => onChange({ reducedKitDurationPct })} />
+              <Field label="% de las cargas máximas (mín. 1)" value={draft.reducedKitStacksPct} placeholder="100" onChange={reducedKitStacksPct => onChange({ reducedKitStacksPct })} />
+              <Field label="% de los enfriamientos (100–300; 150 = un 50 % más largos)" value={draft.reducedKitCooldownPct} placeholder="100" onChange={reducedKitCooldownPct => onChange({ reducedKitCooldownPct })} />
+              <Field label="Nota: qué más cambia (a mano)" value={draft.reducedKitNote} placeholder="Sin curación" onChange={reducedKitNote => onChange({ reducedKitNote })} />
+            </>
+          )}
+        </Section>
+      )}
+
       <Section title="Avanzado: rasgos de combate" hint="Captura, auras, Duro, R enemiga, marcas de AA, estados al entrar… Valen para NPCs, campeones y jugadores." used={[draft.combatTraits != null].filter(Boolean).length}>
           <p className="hab-modal__hint">Captura, auras, Duro, R enemiga, marcas de AA, estados al entrar… Valen para NPCs, campeones y jugadores.</p>
           <CombatTraitsFields

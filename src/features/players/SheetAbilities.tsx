@@ -21,6 +21,7 @@ import {
   type RankedSlot,
 } from '../../data/abilityRanks';
 import { findAbilityRef, type Ability } from '../../data/champions';
+import { kitReducedLabel, kitReducedTitle, playerSlotAbility } from '../../data/passiveKit';
 import {
   PLAYER_ABILITY_SLOTS,
   type Player,
@@ -163,7 +164,8 @@ const SheetAbilities = ({ player, level, saving, error, onSelectAbility, onAbili
           {PLAYER_ABILITY_SLOTS.map(({ slot, key, label, kind }) => {
             const abilityName = player.abilities[slot];
             const ref = findAbilityRef(abilityName);
-            const ability = ref?.ability ?? null;
+            // La pasiva va reducida si no tiene el kit completo de su campeón (passiveKit.ts).
+            const ability = ref ? playerSlotAbility(player, slot, ref.ability) : null;
             const ranked = slot === 'P' ? null : (slot as RankedSlot);
             const rank = ranked ? ranks[ranked] : autoRank;
             const tone = kind as Exclude<Tone, 'auto'>;
@@ -221,11 +223,12 @@ const SheetAbilities = ({ player, level, saving, error, onSelectAbility, onAbili
                   const rawCost = ability?.cost?.trim();
                   const rankCost = rawCost ? parseAbilityCost(rawCost, rank) : null;
                   const costText = rankCost !== null && rankCost > 0 ? `Coste ${rankCost}` : rawCost ? `Coste ${rawCost}` : '';
-                  if (!resolved && !costText) return undefined;
+                  if (!resolved && !costText && !ability?.kitReduced) return undefined;
                   return (
                     <span className="spell__badge-row">
                       {resolved && <ResourceChip resource={resolved.id} inherited={resolved.inherited} />}
                       {costText && <AbilityCost text={costText} resource={resolved?.id} />}
+                      {ability?.kitReduced && <span className="spell__kit-badge" title={kitReducedTitle(ability)}>{kitReducedLabel(ability)}</span>}
                     </span>
                   );
                 })()}
